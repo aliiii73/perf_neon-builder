@@ -3,6 +3,7 @@ name: A9y18qlte EEVDF test build
 # Clean EEVDF revision 8: runtime counter removed; wakeup preemption follows EEVDF selection.
 
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths:
