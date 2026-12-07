@@ -1,0 +1,29 @@
+name: A9y18qlte EEVDF test build
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'devices/a9y18qlte/eevdf-test.conf'
+      - 'scripts/patches/a9y18qlte-eevdf-test.sh'
+      - '.github/workflows/eevdf-test.yml'
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      build_date: ${{ steps.ts.outputs.DATE }}
+    steps:
+      - id: ts
+        run: echo "DATE=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: setup
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: eevdf-test
+      build_date: ${{ needs.setup.outputs.build_date }}
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
