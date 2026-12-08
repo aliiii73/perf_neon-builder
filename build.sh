@@ -297,10 +297,13 @@ cd ..
 # Keep build logs available even when the optional BOLT preflight fails.
 if [[ "${BOLT_PREFLIGHT:-0}" == "1" ]]; then
     echo "-- Running read-only BOLT feasibility pass on vmlinux..."
+    set -o pipefail
     if ! bash "$BUILDER_DIR/scripts/bolt-aarch64-preflight.sh" "$KERNEL_DIR/out/vmlinux" 2>&1 | tee "$BUILDER_DIR/bolt-preflight.log"; then
+        set +o pipefail
         echo "-- ERROR: BOLT feasibility preflight failed; normal kernel build completed."
         exit 1
     fi
+    set +o pipefail
 fi
 echo "-- Writing release info.txt..."
 echo "KSU_NAME=${KSU_NAME:-N/A}" >> release_info.txt
