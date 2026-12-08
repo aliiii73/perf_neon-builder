@@ -296,15 +296,121 @@ print("Applied MGLRU history/tier helpers, active-list promotion accounting, and
 PY
 if [ $? -ne 0 ]; then echo "Fatal: MGLRU script Python stage failed"; exit 1; fi
 
-# Continue with the remaining MGLRU series.
+# Apply the remaining MGLRU series up to the 4.19 mis-merge fix.
 apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/33a63bde74d714b357d490ef173d3bd3b631ee7d.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/569ced3b8aa12990ad098e61ed60450c02f9ddba.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/8928941274eb5da57af467ae9720c231b07b1b60.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/bf2f621f1e2827cddf9ba7ecc5733934f105b1e3.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/ee5116c23e89cd79406d3412e31a94287118b934.patch" \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/a2cd91c0dbf0bf18addad1abc5fe75048ca198b2.patch" \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/a2cd91c0dbf0bf18addad1abc5fe75048ca198b2.patch" || exit $?
+
+# 14e19 is a 4.19 mis-merge fix from a sibling tree. Its mm/swap.c hunk
+# targets lru_deactivate_fn(), while this target has the older
+# lru_deactivate_file_fn(). Adapt the equivalent behavior below and keep
+# the existing vm_area_struct API so old call sites remain valid.
+echo "-- Applying 14e19 MGLRU 4.19 fix (target-specific mm/swap.c adaptation)"
+curl -sL --fail --retry 3 "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" -o /tmp/mglru-14e19.patch || { echo "Fatal: could not download 14e19 patch"; exit 1; }
+test -s /tmp/mglru-14e19.patch || { echo "Fatal: empty 14e19 patch"; exit 1; }
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+src = Path("/tmp/mglru-14e19.patch").read_text()
+matches = list(re.finditer(r"(?m)^([ \t]*)diff --git a/(\S+) b/(\S+)[ \t]*$", src))
+if not matches:
+    raise SystemExit("14e19 filter: no valid file-diff headers")
+indent = matches[0].group(1)
+if any(m.group(1) != indent for m in matches):
+    raise SystemExit("14e19 filter: inconsistent diff indentation")
+
+kept = []
+skipped = set()
+for i, m in enumerate(matches):
+    path = m.group(2)
+    end = matches[i + 1].start() if i + 1 < len(matches) else len(src)
+    block = src[m.start():end]
+    if indent:
+        block = "\n".join(line[len(indent):] if line.startswith(indent) else line
+                          for line in block.splitlines()) + "\n"
+    if path in ("mm/swap.c", "include/linux/swap.h"):
+        skipped.add(path)
+        continue
+    if not block.startswith("diff --git a/"):
+        raise SystemExit("14e19 filter: malformed file diff")
+    kept.append(block)
+
+if skipped != {"mm/swap.c", "include/linux/swap.h"} or not kept:
+    raise SystemExit("14e19 filter: did not isolate the two target-specific files")
+out = "".join(kept)
+if not out.startswith("diff --git a/") or "diff --git From " in out:
+    raise SystemExit("14e19 filter: malformed filtered patch")
+Path("/tmp/mglru-14e19-filtered.patch").write_text(out)
+print("14e19 filter: deferred mm/swap.c and swap.h; retained", len(kept), "other file diffs")
+PY
+if [ $? -ne 0 ]; then echo "Fatal: 14e19 patch filtering failed"; exit 1; fi
+patch -p1 --fuzz=5 < /tmp/mglru-14e19-filtered.patch || {
+  echo "Fatal: Failed to apply 14e19 non-swap changes"
+  find . -name "*.rej" -type f -print -exec cat {} +
+  exit 1
+}
+python3 - <<'PY'
+from pathlib import Path
+
+p = Path("mm/swap.c")
+s = p.read_text()
+
+# Preserve the old 4.19 vm_area_struct API, but suppress PG_active when
+# MGLRU is enabled; MGLRU assigns the generation during LRU insertion.
+old = """if (likely((vma->vm_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED))
+		SetPageActive(page);
+	else if (!TestSetPageMlocked(page)) {"""
+new = """if (likely((vma->vm_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED)) {
+		if (!lru_gen_enabled())
+			SetPageActive(page);
+	} else if (!TestSetPageMlocked(page)) {"""
+if s.count(old) != 1:
+    raise SystemExit("14e19 adaptation: expected one active-or-unevictable branch, found %d" % s.count(old))
+s = s.replace(old, new, 1)
+
+# The 4.19 equivalent is lru_deactivate_file_fn(). After the earlier API
+# backport it must re-add dirty pages at the head and clean pages at the tail.
+start = s.find("static void lru_deactivate_file_fn(")
+end = s.find("\nstatic void lru_lazyfree_fn(", start)
+if start < 0 or end < 0:
+    raise SystemExit("14e19 adaptation: cannot locate lru_deactivate_file_fn")
+block = s[start:end]
+
+old = """ClearPageActive(page);
+	ClearPageReferenced(page);
+	add_page_to_lru_list(page, lruvec);
+
+	if (PageWriteback(page) || PageDirty(page)) {"""
+new = """ClearPageActive(page);
+	ClearPageReferenced(page);
+
+	if (PageWriteback(page) || PageDirty(page)) {
+		add_page_to_lru_list(page, lruvec);"""
+if block.count(old) != 1:
+    raise SystemExit("14e19 adaptation: expected one deactivate re-add block")
+block = block.replace(old, new, 1)
+
+old = "list_move_tail(&page->lru, &lruvec->lists[lru]);"
+new = "add_page_to_lru_list_tail(page, lruvec);"
+if block.count(old) != 1:
+    raise SystemExit("14e19 adaptation: expected one clean-page tail move")
+block = block.replace(old, new, 1)
+
+if "lruvec->lists[lru]" in block or "add_page_to_lru_list(page, lruvec, " in block or "del_page_from_lru_list(page, lruvec, " in block:
+    raise SystemExit("14e19 adaptation: legacy LRU-list API remains in deactivate function")
+s = s[:start] + block + s[end:]
+p.write_text(s)
+print("Applied 14e19 semantics to the 4.19 lru_deactivate_file_fn implementation.")
+PY
+if [ $? -ne 0 ]; then echo "Fatal: 14e19 target-specific adaptation failed"; exit 1; fi
+
+# Continue with the final MGLRU series patch.
+apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/2650a147056d3c81a03bcc9ca69cc0f923ddf3c3.patch" || exit $?
 
 # The builder runs config_step on FINAL_DEFCONFIG after this hook.
