@@ -80,7 +80,24 @@ echo "-- Applying MGLRU core patch (mm_inline.h adapted separately)"
 curl -sL --fail --retry 3 "https://api.github.com/repos/user-why-red/android_kernel_xiaomi_sdm660_419/commits/910aedc78d2f04a8e983491538573dacd009dc1a" \
   -H "Accept: application/vnd.github.patch" -o /tmp/mglru-core.patch
 test -s /tmp/mglru-core.patch
-patch -p1 --fuzz=5 --exclude=include/linux/mm_inline.h < /tmp/mglru-core.patch || {
+python3 - <<'PY'
+from pathlib import Path
+src = Path("/tmp/mglru-core.patch").read_text()
+parts = src.split("diff --git ")
+kept = []
+for part in parts:
+    if not part:
+        continue
+    header = part.splitlines()[0]
+    if "a/include/linux/mm_inline.h b/include/linux/mm_inline.h" in header:
+        continue
+    kept.append("diff --git " + part)
+if not kept:
+    raise SystemExit("Filtered MGLRU core patch is empty")
+Path("/tmp/mglru-core-filtered.patch").write_text("".join(kept))
+print("Excluded mm_inline.h diff; retained", len(kept), "file diffs")
+PY
+patch -p1 --fuzz=5 < /tmp/mglru-core-filtered.patch || {
   echo "Fatal: Failed to apply MGLRU core patch outside mm_inline.h"
   find . -name "*.rej" -type f -print -exec cat {} +
   exit 1
