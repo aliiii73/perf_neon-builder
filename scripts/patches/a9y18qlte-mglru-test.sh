@@ -240,6 +240,31 @@ path.write_text(source)
 print("Adapted both MGLRU page-table-walk lock operations: mmap_sem -> mmap_lock")
 PY
 
+# Fleux uses the legacy exceptional-entry predicate. This SDM660 tree has
+# migrated radix-tree entries to XArray encoding: bit 0 marks value entries,
+# while radix_tree_exception() also treats internal nodes as exceptional.
+# Preserve the old value-entry-only test by excluding internal nodes.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("mm/memory.c")
+source = path.read_text()
+old = "radix_tree_exceptional_entry(item)"
+count = source.count(old)
+if count != 1:
+    raise SystemExit(
+        f"Expected exactly one legacy exceptional-entry test in mm/memory.c, found {count}"
+    )
+replacement = "radix_tree_exception(item) && !radix_tree_is_internal_node(item)"
+source = source.replace(old, replacement)
+if "radix_tree_exceptional_entry(" in source:
+    raise SystemExit("Legacy radix_tree_exceptional_entry reference remains")
+if source.count(replacement) != 1:
+    raise SystemExit("SDM660 radix-tree compatibility adaptation did not apply exactly once")
+path.write_text(source)
+print("Adapted MGLRU exceptional-entry check to the SDM660 XArray-backed radix-tree API")
+PY
+
 # Normalize only newly-added lines flagged by diff --check; do not
 # reformat unrelated legacy Qualcomm code in these large VM files.
 python3 - <<'PY'
