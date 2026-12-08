@@ -96,18 +96,78 @@ mm/vmscan.c
 FILES
 
 echo "-- Three-way merging overlapping VM changes..."
-git apply --3way --index "$MERGE_PATCH" || {
-    echo "Fatal: three-way merge reported conflicts in the SDM660 VM code"
-    git status --short
-    git diff --cc -- mm/swap.c mm/vmscan.c || true
-    exit 1
-}
+if ! git apply --3way --index "$MERGE_PATCH"; then
+    unmerged="$(git diff --name-only --diff-filter=U)"
+    if [ "$unmerged" != "mm/vmscan.c" ]; then
+        echo "Fatal: unexpected three-way conflicts: $unmerged"
+        git status --short
+        git diff --cc -- mm/swap.c mm/vmscan.c || true
+        exit 1
+    fi
+
+    # vmscan has a large replacement hunk: the MGLRU implementation
+    # intentionally replaces the legacy shrink_node_memcg body. Git's
+    # textual merge flags the old Qualcomm cond_resched variant and the
+    # new MGLRU helper insertion as overlapping. Resolve ONLY those
+    # conflict blocks in favor of the pinned Fleux MGLRU side; all
+    # non-conflicting SDM660 hunks remain from the normal three-way merge.
+    python3 - mm/vmscan.c <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = path.read_text().splitlines(keepends=True)
+out = []
+i = 0
+resolved = 0
+
+while i < len(lines):
+    if not lines[i].startswith("<<<<<<< ours"):
+        if lines[i].startswith(("=======", ">>>>>>> theirs")):
+            raise SystemExit("Unexpected merge marker outside a conflict block")
+        out.append(lines[i])
+        i += 1
+        continue
+
+    i += 1
+    while i < len(lines) and not lines[i].startswith("======="):
+        i += 1
+    if i == len(lines):
+        raise SystemExit("Malformed merge conflict: missing separator")
+    i += 1
+
+    incoming = []
+    while i < len(lines) and not lines[i].startswith(">>>>>>> theirs"):
+        incoming.append(lines[i])
+        i += 1
+    if i == len(lines):
+        raise SystemExit("Malformed merge conflict: missing end marker")
+    out.extend(incoming)
+    resolved += 1
+    i += 1
+
+if not resolved:
+    raise SystemExit("Expected vmscan merge conflicts were not found")
+merged = "".join(out)
+if any(token in merged for token in ("<<<<<<<", "=======", ">>>>>>>")):
+    raise SystemExit("Merge markers remain in mm/vmscan.c")
+if "lru_gen_shrink_lruvec" not in merged or "DEFINE_STATIC_KEY_ARRAY_TRUE(lru_gen_caps" not in merged:
+    raise SystemExit("Resolved mm/vmscan.c is missing core MGLRU code")
+if "static void shrink_node_memcg(" not in merged:
+    raise SystemExit("Resolved mm/vmscan.c lost the legacy reclaim fallback")
+path.write_text(merged)
+print(f"Resolved {resolved} vmscan overlap block(s), preserving non-conflicting SDM660 changes")
+PY
+    git add mm/vmscan.c
+fi
+
 if [ -n "$(git ls-files -u)" ]; then
     echo "Fatal: unresolved three-way merge entries remain"
     git status --short
     git diff --cc -- mm/swap.c mm/vmscan.c || true
     exit 1
 fi
+
 # Keep the builder's normal working-tree patch flow; no staged changes needed.
 git reset -q -- mm/swap.c mm/vmscan.c
 git diff --check -- mm/swap.c mm/vmscan.c || {
