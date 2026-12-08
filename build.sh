@@ -14,6 +14,10 @@ fi
 DEVICE="$1"
 OS="$2"
 
+# Keep a stable reference to the builder root: sourced device patch scripts
+# may cd into the kernel tree to apply patches.
+BUILDER_DIR="$(pwd)"
+
 # Load CI environment
 GITHUB_TOKEN="${GITHUB_TOKEN:-}"
 BUILD_DATE="${BUILD_DATE:-$(date +%Y%m%d)}"
@@ -204,11 +208,15 @@ cd ..
 
 # Load device specific patches
 echo "-- Loading device specific patches..."
-source scripts/patches.sh || { echo "-- ERROR: device patch stage failed; aborting build."; exit 1; }
+source "$BUILDER_DIR/scripts/patches.sh" || { echo "-- ERROR: device patch stage failed; aborting build."; exit 1; }
+
+# Device patch scripts may cd into KERNEL_DIR while being sourced.
+# Restore the builder root before loading builder-relative goodies.
+cd "$BUILDER_DIR" || { echo "-- ERROR: could not return to builder root after patch stage."; exit 1; }
 
 # Load goodies
 echo "-- Loading goodies..."
-source scripts/goodies.sh
+source "$BUILDER_DIR/scripts/goodies.sh" || { echo "-- ERROR: goodies stage failed; aborting build."; exit 1; }
 
 # Compile kernel
 echo "-- Prepping build environment..."
