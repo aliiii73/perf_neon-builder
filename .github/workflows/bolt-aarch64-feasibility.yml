@@ -1,0 +1,62 @@
+name: A9 ARM64 BOLT feasibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [bolt-aarch64-feasibility]
+    paths:
+      - 'build.sh'
+      - 'scripts/bolt-aarch64-preflight.sh'
+      - '.github/workflows/bolt-aarch64-feasibility.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bolt-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      BOLT_PREFLIGHT: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kernel build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc build-essential bison flex zip p7zip-full libc6 curl libstdc++6 git wget libssl-dev zstd lld python3 patchutils ccache libc6-dev unzip cpio
+
+      - name: Install LLVM BOLT
+        run: |
+          wget -q https://apt.llvm.org/llvm.sh -O llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt-get install -y bolt-23
+          BOLT_BIN="$(dpkg -L bolt-23 | grep -E '/(llvm-)?bolt(-23)?$' | head -n 1)"
+          if [ -z "$BOLT_BIN" ]; then
+            BOLT_BIN="$(command -v llvm-bolt-23 || command -v llvm-bolt || true)"
+          fi
+          test -n "$BOLT_BIN" && test -x "$BOLT_BIN"
+          echo "LLVM_BOLT=$BOLT_BIN" >> "$GITHUB_ENV"
+          "$BOLT_BIN" --version
+
+      - name: Build A9 kernel and run BOLT preflight
+        env:
+          BUILD_TYPE: Testing
+          BUILD_DATE: ${{ github.run_id }}
+        run: |
+          chmod +x build.sh
+          ./build.sh a9y18qlte mglru-test
+
+      - name: Upload feasibility logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: a9y18qlte-bolt-feasibility
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            build.log
+            config.log
+            final.config
+            release_info.txt
