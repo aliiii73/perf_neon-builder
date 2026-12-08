@@ -38,3 +38,5 @@ jobs:
 # Re-trigger MGLRU validation after adding reject diagnostics.
 
 # Re-run after removing the redundant LRU helper rewrite that conflicted with patch 910aedc.
+
+# Trigger portable MGLRU patch filtering validation.
