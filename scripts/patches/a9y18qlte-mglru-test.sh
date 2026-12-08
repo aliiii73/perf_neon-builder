@@ -47,10 +47,25 @@ for i, match in enumerate(matches):
         skipped.append(path_a)
         continue
     if path_a in merge_paths:
-        if not re.search(r"(?m)^index [0-9a-f]+\.\.[0-9a-f]+", chunk):
+        if not re.search(r"(?m)^index [0-9a-f]+\\.\\.[0-9a-f]+", chunk):
             raise SystemExit(f"Missing base blob index for three-way merge: {path_a}")
         merge.append(chunk)
     else:
+        if path_a == "include/linux/mmzone.h":
+            # Fleux adds these members to struct zone, but SDM660 4.19
+            # already has them. Keep its existing members and only import
+            # Fleux's ASYNC_AND_SYNC array-size cleanup.
+            target_text = Path(path_a).read_text()
+            for member in ("compact_init_migrate_pfn", "compact_init_free_pfn"):
+                count = target_text.count(member)
+                if count > 1:
+                    raise SystemExit(f"Target already has duplicate {member} declarations")
+                if count == 1:
+                    pattern = re.compile(r"(?m)^\\+[ \\t]*unsigned long[ \\t]+" + re.escape(member) + r";[ \\t]*\\n")
+                    chunk, removed = pattern.subn("", chunk)
+                    if removed != 1:
+                        raise SystemExit(f"Expected one redundant Fleux addition for {member}, found {removed}")
+                    print(f"Reused existing SDM660 struct zone member: {member}")
         clean.append(chunk)
     kept.append(path_a)
 
