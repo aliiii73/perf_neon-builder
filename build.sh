@@ -225,6 +225,11 @@ else
     config_step olddefconfig
     config_step silentoldconfig
 fi
+if [[ "$OS" == "mglru-test" ]]; then
+    echo "-- Verifying effective MGLRU Kconfig..."
+    grep -qx "CONFIG_LRU_GEN=y" out/.config || { echo "-- ERROR: CONFIG_LRU_GEN is not enabled after Kconfig resolution."; exit 1; }
+    grep -qx "CONFIG_LRU_GEN_ENABLED=y" out/.config || { echo "-- ERROR: CONFIG_LRU_GEN_ENABLED is not enabled after Kconfig resolution."; exit 1; }
+fi
 echo "-- Compiling the kernel..."
 set -o pipefail
 make -j$(nproc --all) O=out "${MAKE_ARGS[@]}" 2>&1 | tee build.log
