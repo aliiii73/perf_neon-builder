@@ -204,7 +204,7 @@ cd ..
 
 # Load device specific patches
 echo "-- Loading device specific patches..."
-source scripts/patches.sh
+source scripts/patches.sh || { echo "-- ERROR: device patch stage failed; aborting build."; exit 1; }
 
 # Load goodies
 echo "-- Loading goodies..."
