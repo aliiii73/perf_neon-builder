@@ -28,3 +28,5 @@ jobs:
       build_type: Testing
       artifact_retention_days: 7
     secrets: inherit
+
+# Trigger the SDM660-native MGLRU backport validation.
