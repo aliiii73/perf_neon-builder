@@ -1,5 +1,6 @@
 #!/bin/bash
 # MGLRU backport for the Samsung SDM660 4.19 tree.
+# CI patch failures print exact rejected hunks via scripts/patches.sh.
 # The patch series is taken from a maintained SDM660 4.19 kernel, not SDM845.
 set -euo pipefail
 
