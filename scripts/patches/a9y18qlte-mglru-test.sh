@@ -145,9 +145,115 @@ p.write_text(s)
 print("Inserted MGLRU helper block and wired add/del LRU hooks.")
 PY
 
+# The minimal MGLRU patch expects swap-cache shadow-entry support.
+# This prerequisite changes __add_to_swap_cache() and __delete_from_swap_cache()
+# to carry shadow entries; without it, the later call-site hunks cannot apply.
+apply_patches \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/8c1f20d117b7cd490d98bd4fc338af43507744d6.patch"
+
+# Apply the minimal MGLRU patch except mm_inline.h. That file already contains
+# the core block transplanted from 910aedc, so apply its incremental changes
+# explicitly rather than re-applying overlapping hunks.
+echo "-- Applying MGLRU minimal patch (mm_inline.h adapted separately)"
+curl -sL --fail --retry 3 "https://api.github.com/repos/user-why-red/android_kernel_xiaomi_sdm660_419/commits/1bfa2b453ae193fd38795f4ce6b0fc4c9be7c8bf" \
+  -H "Accept: application/vnd.github.patch" -o /tmp/mglru-minimal.patch
+test -s /tmp/mglru-minimal.patch
+python3 - <<'PY'
+from pathlib import Path
+src = Path("/tmp/mglru-minimal.patch").read_text()
+parts = src.split("diff --git ")
+kept = []
+for part in parts:
+    if not part:
+        continue
+    header = part.splitlines()[0]
+    if "a/include/linux/mm_inline.h b/include/linux/mm_inline.h" in header:
+        continue
+    kept.append("diff --git " + part)
+if not kept:
+    raise SystemExit("Filtered minimal MGLRU patch is empty")
+Path("/tmp/mglru-minimal-filtered.patch").write_text("".join(kept))
+print("Excluded overlapping mm_inline.h diff; retained", len(kept), "file diffs")
+PY
+patch -p1 --fuzz=5 < /tmp/mglru-minimal-filtered.patch || {
+  echo "Fatal: Failed to apply minimal MGLRU patch outside mm_inline.h"
+  find . -name "*.rej" -type f -print -exec cat {} +
+  exit 1
+}
+python3 - <<'PY'
+from pathlib import Path
+p = Path("include/linux/mm_inline.h")
+s = p.read_text()
+
+anchor = """static inline int lru_gen_from_seq(unsigned long seq)
+{
+	return seq % MAX_NR_GENS;
+}
+"""
+extra = anchor + """
+static inline int lru_hist_from_seq(unsigned long seq)
+{
+	return seq % NR_HIST_GENS;
+}
+
+static inline int lru_tier_from_refs(int refs)
+{
+	VM_BUG_ON(refs > BIT(LRU_REFS_WIDTH));
+
+	/* see the comment on MAX_NR_TIERS */
+	return order_base_2(refs + 1);
+}
+"""
+if "lru_hist_from_seq" not in s:
+    if s.count(anchor) != 1:
+        raise SystemExit("Cannot locate lru_gen_from_seq for tier helpers")
+    s = s.replace(anchor, extra, 1)
+
+anchor = """		update_lru_size(lruvec, lru, zone, -delta);
+		return;
+	}
+}
+
+static inline bool lru_gen_add_page"""
+extra = """		update_lru_size(lruvec, lru, zone, -delta);
+		return;
+	}
+
+	/* promotion */
+	if (!lru_gen_is_active(lruvec, old_gen) && lru_gen_is_active(lruvec, new_gen)) {
+		update_lru_size(lruvec, lru, zone, -delta);
+		update_lru_size(lruvec, lru + LRU_ACTIVE, zone, delta);
+	}
+
+	/* demotion requires isolation, e.g., lru_deactivate_fn() */
+	VM_BUG_ON(lru_gen_is_active(lruvec, old_gen) && !lru_gen_is_active(lruvec, new_gen));
+}
+
+static inline bool lru_gen_add_page"""
+if "/* promotion */" not in s:
+    if s.count(anchor) != 1:
+        raise SystemExit("Cannot locate lru_gen_update_size for promotion logic")
+    s = s.replace(anchor, extra, 1)
+
+anchor = """		new_flags &= ~LRU_GEN_MASK;
+		/* for shrink_page_list() */"""
+extra = """		new_flags &= ~LRU_GEN_MASK;
+		if (!(new_flags & BIT(PG_referenced)))
+			new_flags &= ~(LRU_REFS_MASK | LRU_REFS_FLAGS);
+		/* for shrink_page_list() */"""
+if "new_flags &= ~(LRU_REFS_MASK | LRU_REFS_FLAGS);" not in s:
+    if s.count(anchor) != 1:
+        raise SystemExit("Cannot locate lru_gen_del_page reference cleanup point")
+    s = s.replace(anchor, extra, 1)
+
+if s.count("lru_hist_from_seq") != 1 or s.count("/* promotion */") != 1 or "LRU_REFS_MASK | LRU_REFS_FLAGS" not in s:
+    raise SystemExit("MGLRU mm_inline.h incremental adaptation validation failed")
+p.write_text(s)
+print("Applied MGLRU history/tier helpers, active-list promotion accounting, and ref-bit cleanup.")
+PY
+
 # Continue with the remaining MGLRU series.
 apply_patches \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1bfa2b453ae193fd38795f4ce6b0fc4c9be7c8bf.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/33a63bde74d714b357d490ef173d3bd3b631ee7d.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/569ced3b8aa12990ad098e61ed60450c02f9ddba.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/8928941274eb5da57af467ae9720c231b07b1b60.patch" \
