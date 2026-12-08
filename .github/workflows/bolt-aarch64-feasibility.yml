@@ -8,6 +8,7 @@ on:
       - 'build.sh'
       - 'scripts/bolt-aarch64-preflight.sh'
       - 'scripts/goodies/kernelsu.sh'
+      - 'scripts/goodies/baseband.sh'
       - '.github/workflows/bolt-aarch64-feasibility.yml'
 
 concurrency:
