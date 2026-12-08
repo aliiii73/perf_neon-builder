@@ -33,7 +33,72 @@ PY
 apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/e85c9bda142ae90284ce0b9b84c9acefa811833e.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch" \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/98bc94e9aa756c19f572cf12407b85ad008ac819.patch" \
+# Adapt the 98bc94e9 API cleanup to this tree's slightly different swap.c.
+# Every replacement is count-checked; an unexpected source layout aborts the build.
+python3 - <<'PY'
+from pathlib import Path
+
+def replace(path, old, new, expected=1):
+    p = Path(path)
+    s = p.read_text()
+    count = s.count(old)
+    if count != expected:
+        raise SystemExit(f"{path}: expected {expected} matches, found {count}: {old!r}")
+    p.write_text(s.replace(old, new))
+
+# Helper signatures now derive the destination LRU from the page flags.
+p = Path("include/linux/mm_inline.h")
+s = p.read_text()
+old = """static __always_inline void add_page_to_lru_list(struct page *page,
+				struct lruvec *lruvec, enum lru_list lru)
+{
+	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
+new = """static __always_inline void add_page_to_lru_list(struct page *page,
+				struct lruvec *lruvec)
+{
+	enum lru_list lru = page_lru(page);
+
+	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
+if s.count(old) != 1:
+    raise SystemExit("mm_inline.h: add_page_to_lru_list signature mismatch")
+s = s.replace(old, new)
+old = """static __always_inline void add_page_to_lru_list_tail(struct page *page,
+				struct lruvec *lruvec, enum lru_list lru)
+{
+	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
+new = """static __always_inline void add_page_to_lru_list_tail(struct page *page,
+				struct lruvec *lruvec)
+{
+	enum lru_list lru = page_lru(page);
+
+	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
+if s.count(old) != 1:
+    raise SystemExit("mm_inline.h: add_page_to_lru_list_tail signature mismatch")
+p.write_text(s.replace(old, new))
+
+replace("mm/memcontrol.c",
+        "add_page_to_lru_list(page, lruvec, page_lru(page));",
+        "add_page_to_lru_list(page, lruvec);")
+replace("mm/swap.c",
+        "add_page_to_lru_list_tail(page, lruvec, page_lru(page));",
+        "add_page_to_lru_list_tail(page, lruvec);")
+replace("mm/swap.c",
+        "\t\tlru += LRU_ACTIVE;\n\t\tadd_page_to_lru_list(page, lruvec, lru);",
+        "\t\tadd_page_to_lru_list(page, lruvec);")
+replace("mm/swap.c",
+        "add_page_to_lru_list(page, lruvec, lru);",
+        "add_page_to_lru_list(page, lruvec);", expected=2)
+replace("mm/swap.c",
+        "add_page_to_lru_list(page, lruvec, LRU_INACTIVE_FILE);",
+        "add_page_to_lru_list(page, lruvec);")
+replace("mm/swap.c",
+        "add_page_to_lru_list(page_tail, lruvec, page_lru(page_tail));",
+        "add_page_to_lru_list(page_tail, lruvec);")
+replace("mm/vmscan.c",
+        "add_page_to_lru_list(page, lruvec, lru);",
+        "add_page_to_lru_list(page, lruvec);", expected=2)
+print("Applied checked LRU helper API adaptation for this 4.19 tree.")
+PY
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/910aedc78d2f04a8e983491538573dacd009dc1a.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1bfa2b453ae193fd38795f4ce6b0fc4c9be7c8bf.patch" \
