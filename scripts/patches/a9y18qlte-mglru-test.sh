@@ -61,7 +61,7 @@ p.write_text("\n".join(lines) + "\n")
 # Each invocation is on one source line. Remove only the third argument.
 call_re = re.compile(r"^(\s*add_page_to_lru_list(?:_tail)?\([^,\n]+,\s*[^,\n]+),\s*.*\);$")
 total = 0
-for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 2)):
+for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 3)):
     p = Path(name)
     lines = p.read_text().splitlines()
     n = 0
