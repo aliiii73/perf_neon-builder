@@ -41,7 +41,7 @@ def recalc_hunk_counts(patch_text):
     lines = patch_text.splitlines(keepends=True)
     i = 0
     while i < len(lines):
-        match = re.match(r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(.*?)(\\n?)$", lines[i])
+        match = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*?)(\n?)$", lines[i])
         if not match:
             i += 1
             continue
@@ -58,7 +58,7 @@ def recalc_hunk_counts(patch_text):
                 old_count += 1
             elif line.startswith("+"):
                 new_count += 1
-            elif line.startswith("\\\\"):
+            elif line.startswith("\\"):
                 pass
             else:
                 raise SystemExit(f"Unexpected line while recalculating unified hunk: {line!r}")
