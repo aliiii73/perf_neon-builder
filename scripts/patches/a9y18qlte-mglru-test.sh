@@ -47,7 +47,7 @@ for i, match in enumerate(matches):
         skipped.append(path_a)
         continue
     if path_a in merge_paths:
-        if not re.search(r"(?m)^index [0-9a-f]+\\.\\.[0-9a-f]+", chunk):
+        if not re.search(r"(?m)^index [0-9a-f]+\.\.[0-9a-f]+", chunk):
             raise SystemExit(f"Missing base blob index for three-way merge: {path_a}")
         merge.append(chunk)
     else:
@@ -61,7 +61,7 @@ for i, match in enumerate(matches):
                 if count > 1:
                     raise SystemExit(f"Target already has duplicate {member} declarations")
                 if count == 1:
-                    pattern = re.compile(r"(?m)^\\+[ \\t]*unsigned long[ \\t]+" + re.escape(member) + r";[ \\t]*\\n")
+                    pattern = re.compile(r"(?m)^\+[ \t]*unsigned long[ \t]+" + re.escape(member) + r";[ \t]*\n")
                     chunk, removed = pattern.subn("", chunk)
                     if removed != 1:
                         raise SystemExit(f"Expected one redundant Fleux addition for {member}, found {removed}")
