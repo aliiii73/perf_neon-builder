@@ -68,3 +68,4 @@ jobs:
             final.config
             release_info.txt
             bolt-preflight.log
+            neon-mglru-a9y18qlte-sdm660-${{ github.run_id }}.zip
