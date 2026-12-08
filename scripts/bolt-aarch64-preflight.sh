@@ -36,7 +36,7 @@ if ! "$READELF_BIN" -Ws "$VMLINUX" | grep -q ' FUNC '; then
     exit 1
 fi
 
-if "$READELF_BIN" -S "$VMLINUX" | grep -q '\\.rela\\.text'; then
+if "$READELF_BIN" -S "$VMLINUX" | grep -Fq ".rela.text"; then
     echo "Relocations: .rela.text is present."
 else
     echo "WARNING: .rela.text is absent; function reordering stays disabled in this preflight."
