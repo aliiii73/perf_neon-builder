@@ -3,6 +3,9 @@
 # The patch series is taken from a maintained SDM660 4.19 kernel, not SDM845.
 set -euo pipefail
 
+# On patch failure, print reject hunks into the Actions log for exact adaptation.
+trap 'rc=$?; echo "===== MGLRU PATCH REJECTS (exit $rc) ====="; find "${KERNEL_DIR:-.}" -name "*.rej" -type f -print -exec cat {} \\; 2>/dev/null || true; exit "$rc"' ERR
+
 # Reuse tested EEVDF configuration (including LTO/ThinLTO).
 source scripts/patches/a9y18qlte-eevdf-test.sh
 cd "$KERNEL_DIR"
