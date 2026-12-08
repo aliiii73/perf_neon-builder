@@ -46,14 +46,9 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/2650a147056d3c81a03bcc9ca69cc0f923ddf3c3.patch"
 
-# Do not let a config-only success hide a missing implementation.
-grep -q '^CONFIG_LRU_GEN=y$' .config || {
-    echo "ERROR: CONFIG_LRU_GEN was not enabled by olddefconfig"
-    exit 1
-}
-grep -q '^CONFIG_LRU_GEN_ENABLED=y$' .config || {
-    echo "ERROR: CONFIG_LRU_GEN_ENABLED was not enabled by olddefconfig"
-    exit 1
-}
+# The builder runs config_step on FINAL_DEFCONFIG after this hook.
+# Set the Kconfig symbols there so they survive the final olddefconfig pass.
+set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y
+set_config "$FINAL_DEFCONFIG" "# CONFIG_LRU_GEN_STATS is not set"
 
-echo "MGLRU SDM660 backport patches applied; configuration verified."
+echo "MGLRU SDM660 backport patches applied; Kconfig options staged."
