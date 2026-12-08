@@ -44,3 +44,5 @@ jobs:
 # Trigger build with the Fleux 4.19.325 MGLRU source backport.
 
 # Trigger build after normalizing trailing whitespace in the Fleux MGLRU merge.
+
+# Trigger validation after adapting Fleux MGLRU to the SDM660 mmap_lock API.
