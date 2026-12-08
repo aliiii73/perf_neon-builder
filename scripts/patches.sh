@@ -17,7 +17,7 @@ apply_patches() {
             curl -sL --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.patch" "$patch_url" -o /tmp/temp_patch.patch || true
         fi
         if [ -s /tmp/temp_patch.patch ]; then
-            patch -s -p1 --fuzz=5 < /tmp/temp_patch.patch || { echo "Fatal: Failed to apply patch!"; exit 1; }
+            patch -p1 --fuzz=5 < /tmp/temp_patch.patch || { echo "Fatal: Failed to apply patch!"; find . -name "*.rej" -type f -print -exec cat {} \\;; exit 1; }
         else
             echo "Fatal: Failed to download patch from $patch_url"
             exit 1
