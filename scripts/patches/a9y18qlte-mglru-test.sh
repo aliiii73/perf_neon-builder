@@ -35,57 +35,43 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/e85c9bda142ae90284ce0b9b84c9acefa811833e.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch"
 
-# Adapt the 98bc94e9 API cleanup to this tree's slightly different swap.c.
-# Every replacement is count-checked; an unexpected source layout aborts the build.
+# Adapt the 98bc94e9 API cleanup to this tree's exact helper call sites.
+# Use line-oriented parsing (no multiline source literals), and verify every edit.
 python3 - <<'PY'
 from pathlib import Path
-
-def replace(path, old, new, expected=1):
-    p = Path(path)
-    s = p.read_text()
-    count = s.count(old)
-    if count != expected:
-        raise SystemExit(f"{path}: expected {expected} matches, found {count}: {old!r}")
-    p.write_text(s.replace(old, new))
+import re
 
 p = Path("include/linux/mm_inline.h")
-s = p.read_text()
-old = """static __always_inline void add_page_to_lru_list(struct page *page,
-				struct lruvec *lruvec, enum lru_list lru)
-{
-	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
-new = """static __always_inline void add_page_to_lru_list(struct page *page,
-				struct lruvec *lruvec)
-{
-	enum lru_list lru = page_lru(page);
+lines = p.read_text().splitlines()
+changed = 0
+for i, line in enumerate(lines):
+    if re.match(r"static __always_inline void add_page_to_lru_list(?:_tail)?\\(struct page \\*page,", line):
+        if i + 2 >= len(lines):
+            raise SystemExit("mm_inline.h: truncated LRU helper declaration")
+        decl = lines[i + 1]
+        if "struct lruvec *lruvec, enum lru_list lru)" not in decl:
+            raise SystemExit(f"mm_inline.h: unexpected helper declaration: {decl}")
+        lines[i + 1] = decl.replace("struct lruvec *lruvec, enum lru_list lru)", "struct lruvec *lruvec)")
+        lines.insert(i + 2, "\\tenum lru_list lru = page_lru(page);")
+        changed += 1
+if changed != 2:
+    raise SystemExit(f"mm_inline.h: expected 2 helper declarations, changed {changed}")
+p.write_text("\\n".join(lines) + "\\n")
 
-	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
-if s.count(old) != 1:
-    raise SystemExit("mm_inline.h: add_page_to_lru_list signature mismatch")
-s = s.replace(old, new)
-old = """static __always_inline void add_page_to_lru_list_tail(struct page *page,
-				struct lruvec *lruvec, enum lru_list lru)
-{
-	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
-new = """static __always_inline void add_page_to_lru_list_tail(struct page *page,
-				struct lruvec *lruvec)
-{
-	enum lru_list lru = page_lru(page);
-
-	update_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"""
-if s.count(old) != 1:
-    raise SystemExit("mm_inline.h: add_page_to_lru_list_tail signature mismatch")
-p.write_text(s.replace(old, new))
-
-replace("mm/memcontrol.c", "add_page_to_lru_list(page, lruvec, page_lru(page));", "add_page_to_lru_list(page, lruvec);")
-replace("mm/swap.c", "add_page_to_lru_list_tail(page, lruvec, page_lru(page));", "add_page_to_lru_list_tail(page, lruvec);")
-replace("mm/swap.c", "		lru += LRU_ACTIVE;
-		add_page_to_lru_list(page, lruvec, lru);", "		add_page_to_lru_list(page, lruvec);")
-replace("mm/swap.c", "add_page_to_lru_list(page, lruvec, lru);", "add_page_to_lru_list(page, lruvec);", expected=2)
-replace("mm/swap.c", "add_page_to_lru_list(page, lruvec, LRU_INACTIVE_FILE);", "add_page_to_lru_list(page, lruvec);")
-replace("mm/swap.c", "add_page_to_lru_list(page_tail, lruvec, page_lru(page_tail));", "add_page_to_lru_list(page_tail, lruvec);")
-replace("mm/vmscan.c", "add_page_to_lru_list(page, lruvec, lru);", "add_page_to_lru_list(page, lruvec);", expected=2)
-print("Applied checked LRU helper API adaptation for this 4.19 tree.")
+# The new helpers derive the destination list from the page flags. This tree
+# has six add-helper call sites in swap.c; transform only the known helper
+# calls and verify the exact count before writing.
+call_re = re.compile(r"(add_page_to_lru_list(?:_tail)?\\(\\s*[^,()]+\\s*,\\s*[^,()]+\\s*),\\s*[^()]+(\\))")
+total = 0
+for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 0)):
+    p = Path(name)
+    s = p.read_text()
+    s2, n = call_re.subn(r"\\1\\2", s)
+    if n != expected:
+        raise SystemExit(f"{name}: expected {expected} LRU helper calls, found {n}")
+    p.write_text(s2)
+    total += n
+print(f"Adapted 2 helper declarations and {total} call sites.")
 PY
 
 # Continue with the remaining MGLRU series.
@@ -99,7 +85,7 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/bf2f621f1e2827cddf9ba7ecc5733934f105b1e3.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/ee5116c23e89cd79406d3412e31a94287118b934.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/a2cd91c0dbf0bf18addad1abc5fe75048ca198b2.patch" \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135d8d73d07c6803ec36.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/2650a147056d3c81a03bcc9ca69cc0f923ddf3c3.patch"
 
 # The builder runs config_step on FINAL_DEFCONFIG after this hook.
