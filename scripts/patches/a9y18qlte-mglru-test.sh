@@ -39,6 +39,84 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/e85c9bda142ae90284ce0b9b84c9acefa811833e.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch"
 
+# Apply the 98bc94e9 add_page API cleanup before the dependent 1a272b7 patch.
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+p = Path("include/linux/mm_inline.h")
+s = p.read_text()
+pattern = re.compile(
+    r"(static __always_inline void add_page_to_lru_list(?:_tail)?\\(struct page \\*page,\\n"
+    r"\\s*struct lruvec \\*lruvec), enum lru_list lru\\)\\n\\{"
+)
+s, n = pattern.subn(r"\\1)\\n{\\n\\tenum lru_list lru = page_lru(page);", s)
+if n != 2:
+    raise SystemExit(f"mm_inline.h: expected 2 add_page helper declarations, found {n}")
+p.write_text(s)
+
+call_re = re.compile(r"^(\\s*add_page_to_lru_list(?:_tail)?\\([^,\\n]+,\\s*[^,\\n]+),\\s*.*\\);$")
+for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 3)):
+    p = Path(name)
+    lines = p.read_text().splitlines()
+    out, n = [], 0
+    for line in lines:
+        new_line, count = call_re.subn(r"\\1);", line)
+        n += count
+        out.append(new_line)
+    if n != expected:
+        raise SystemExit(f"{name}: expected {expected} add_page calls, found {n}")
+    p.write_text("\\n".join(out) + "\\n")
+print("Adapted add_page helper API and 10 call sites.")
+PY
+
+# Apply the dependent del_page API cleanup.
+apply_patches \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch"
+
+# Apply MGLRU commit 910 excluding mm_inline.h: its insertion context differs
+# in this 4.19 tree, so transplant that component from the matching upstream file.
+echo "-- Applying MGLRU core patch (mm_inline.h adapted separately)"
+curl -sL --fail --retry 3 "https://api.github.com/repos/user-why-red/android_kernel_xiaomi_sdm660_419/commits/910aedc78d2f04a8e983491538573dacd009dc1a" \
+  -H "Accept: application/vnd.github.patch" -o /tmp/mglru-core.patch
+test -s /tmp/mglru-core.patch
+patch -p1 --fuzz=5 --exclude=include/linux/mm_inline.h < /tmp/mglru-core.patch || {
+  echo "Fatal: Failed to apply MGLRU core patch outside mm_inline.h"
+  find . -name "*.rej" -type f -print -exec cat {} +
+  exit 1
+}
+curl -sL --fail --retry 3 "https://raw.githubusercontent.com/user-why-red/android_kernel_xiaomi_sdm660_419/910aedc78d2f04a8e983491538573dacd009dc1a/include/linux/mm_inline.h" -o /tmp/upstream-mglru-mm_inline.h
+test -s /tmp/upstream-mglru-mm_inline.h
+python3 - <<'PY'
+from pathlib import Path
+import re
+src = Path("/tmp/upstream-mglru-mm_inline.h").read_text()
+m = re.search(r"#ifdef CONFIG_LRU_GEN\\n.*?#endif /\\* CONFIG_LRU_GEN \\*/", src, re.S)
+if not m:
+    raise SystemExit("Cannot extract upstream MGLRU helper block")
+p = Path("include/linux/mm_inline.h")
+s = p.read_text()
+anchor = "#define lru_to_page(head) (list_entry((head)->prev, struct page, lru))\\n"
+if s.count(anchor) != 1 or "lru_gen_add_page" in s:
+    raise SystemExit("Unexpected mm_inline.h structure; refusing MGLRU insertion")
+s = s.replace(anchor, anchor + "\\n" + m.group(0) + "\\n", 1)
+s = s.replace("struct pglist_data *pgdat = lruvec_pgdat(lruvec);\\n\\n\\t__mod_node_page_state",
+              "struct pglist_data *pgdat = lruvec_pgdat(lruvec);\\n\\n\\tlockdep_assert_held(&pgdat->lru_lock);\\n\\n\\t__mod_node_page_state", 1)
+s = s.replace("enum lru_list lru = page_lru(page);\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));",
+              "enum lru_list lru = page_lru(page);\\n\\n\\tif (lru_gen_add_page(lruvec, page, false))\\n\\t\\treturn;\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));", 1)
+s = s.replace("enum lru_list lru = page_lru(page);\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));",
+              "enum lru_list lru = page_lru(page);\\n\\n\\tif (lru_gen_add_page(lruvec, page, true))\\n\\t\\treturn;\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));", 1)
+needle = "static __always_inline void del_page_from_lru_list(struct page *page,\\n\\t\\t\\t\\tstruct lruvec *lruvec)\\n{\\n\\tlist_del(&page->lru);"
+repl = "static __always_inline void del_page_from_lru_list(struct page *page,\\n\\t\\t\\t\\tstruct lruvec *lruvec)\\n{\\n\\tif (lru_gen_del_page(lruvec, page, false))\\n\\t\\treturn;\\n\\n\\tlist_del(&page->lru);"
+if needle not in s:
+    raise SystemExit("Cannot locate del_page_from_lru_list for MGLRU hook")
+s = s.replace(needle, repl, 1)
+if s.count("lru_gen_add_page(lruvec, page") != 2 or s.count("lru_gen_del_page(lruvec, page") != 1:
+    raise SystemExit("MGLRU helper hook count validation failed")
+p.write_text(s)
+print("Inserted MGLRU helper block and wired add/del LRU hooks.")
+PY
+
 # Continue with the remaining MGLRU series.
 apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch" \
