@@ -86,7 +86,7 @@ from pathlib import Path
 import re
 
 src = Path("/tmp/mglru-core.patch").read_text()
-matches = list(re.finditer(r"(?m)^([ \\t]*)diff --git a/(\\S+) b/(\\S+)[ \\t]*$", src))
+matches = list(re.finditer(r"(?m)^([ \t]*)diff --git a/(\S+) b/(\S+)[ \t]*$", src))
 if not matches:
     raise SystemExit("MGLRU core filter: no valid file-diff headers found")
 indent = matches[0].group(1)
@@ -100,8 +100,8 @@ for i, m in enumerate(matches):
     end = matches[i + 1].start() if i + 1 < len(matches) else len(src)
     block = src[m.start():end]
     if indent:
-        block = "\\n".join(line[len(indent):] if line.startswith(indent) else line
-                             for line in block.splitlines()) + "\\n"
+        block = "\n".join(line[len(indent):] if line.startswith(indent) else line
+                             for line in block.splitlines()) + "\n"
     if path == "include/linux/mm_inline.h":
         skipped += 1
         continue
@@ -186,7 +186,7 @@ from pathlib import Path
 import re
 
 src = Path("/tmp/mglru-minimal.patch").read_text()
-matches = list(re.finditer(r"(?m)^([ \\t]*)diff --git a/(\\S+) b/(\\S+)[ \\t]*$", src))
+matches = list(re.finditer(r"(?m)^([ \t]*)diff --git a/(\S+) b/(\S+)[ \t]*$", src))
 if not matches:
     raise SystemExit("Minimal MGLRU filter: no valid file-diff headers found")
 indent = matches[0].group(1)
@@ -200,8 +200,8 @@ for i, m in enumerate(matches):
     end = matches[i + 1].start() if i + 1 < len(matches) else len(src)
     block = src[m.start():end]
     if indent:
-        block = "\\n".join(line[len(indent):] if line.startswith(indent) else line
-                             for line in block.splitlines()) + "\\n"
+        block = "\n".join(line[len(indent):] if line.startswith(indent) else line
+                             for line in block.splitlines()) + "\n"
     if path == "include/linux/mm_inline.h":
         skipped += 1
         continue
