@@ -170,10 +170,43 @@ fi
 
 # Keep the builder's normal working-tree patch flow; no staged changes needed.
 git reset -q -- mm/swap.c mm/vmscan.c
-git diff --check -- mm/swap.c mm/vmscan.c || {
-    echo "Fatal: whitespace or patch integrity check failed after merge"
-    exit 1
-}
+# Normalize only newly-added lines flagged by diff --check; do not
+# reformat unrelated legacy Qualcomm code in these large VM files.
+python3 - <<'PY'
+from pathlib import Path
+import re
+import subprocess
+
+while True:
+    check = subprocess.run(
+        ["git", "diff", "--check", "--", "mm/swap.c", "mm/vmscan.c"],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    if check.returncode == 0:
+        break
+    fixes = {}
+    for line in check.stdout.splitlines():
+        match = re.match(r"(.+?):(\d+): trailing whitespace\.?$", line)
+        if match:
+            fixes.setdefault(match.group(1), set()).add(int(match.group(2)))
+    if not fixes:
+        raise SystemExit("Fatal: diff --check found a non-whitespace patch integrity error")
+    for filename, numbers in fixes.items():
+        path = Path(filename)
+        lines = path.read_text().splitlines(keepends=True)
+        for number in numbers:
+            if number < 1 or number > len(lines):
+                raise SystemExit(f"Invalid diff line number {filename}:{number}")
+            ending = "\n" if lines[number - 1].endswith("\n") else ""
+            lines[number - 1] = lines[number - 1].rstrip(" \t\r\n") + ending
+        path.write_text("".join(lines))
+    print("Removed trailing whitespace only from newly-added lines:", fixes)
+
+subprocess.run(
+    ["git", "diff", "--check", "--", "mm/swap.c", "mm/vmscan.c"],
+    check=True
+)
+PY
 
 set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y || exit $?
 set_config "$FINAL_DEFCONFIG" "# CONFIG_LRU_GEN_STATS is not set" || exit $?
