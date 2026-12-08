@@ -42,3 +42,5 @@ jobs:
 # Trigger portable MGLRU patch filtering validation.
 
 # Trigger build with the Fleux 4.19.325 MGLRU source backport.
+
+# Trigger build after normalizing trailing whitespace in the Fleux MGLRU merge.
