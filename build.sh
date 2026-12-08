@@ -283,6 +283,11 @@ if [ "$BUILD_STATUS" -ne 0 ]; then
     cd ..
     exit 1
 fi
+if [[ "${BOLT_PREFLIGHT:-0}" == "1" ]]; then
+    echo "-- Running read-only BOLT feasibility pass on vmlinux..."
+    bash "$BUILDER_DIR/scripts/bolt-aarch64-preflight.sh" "$KERNEL_DIR/out/vmlinux"
+fi
+
 echo "-- Exporting build versions..."
 export KSU_NAME=$(grep -m 1 -e "-- BakaSU version name:" build.log | awk -F': ' '{print $2}' | tr -d '[:space:]')
 export KSU_CODE=$(grep -m 1 -e "-- BakaSU version code:" build.log | awk -F': ' '{print $2}' | tr -d '[:space:]')
