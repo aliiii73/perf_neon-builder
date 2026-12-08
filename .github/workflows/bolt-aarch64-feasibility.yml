@@ -7,7 +7,12 @@ on:
     paths:
       - 'build.sh'
       - 'scripts/bolt-aarch64-preflight.sh'
+      - 'scripts/goodies/kernelsu.sh'
       - '.github/workflows/bolt-aarch64-feasibility.yml'
+
+concurrency:
+  group: bolt-aarch64-feasibility-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -60,3 +65,4 @@ jobs:
             config.log
             final.config
             release_info.txt
+            bolt-preflight.log
