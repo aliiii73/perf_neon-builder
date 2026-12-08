@@ -143,10 +143,10 @@ new = "struct pglist_data *pgdat = lruvec_pgdat(lruvec);\n\n\tlockdep_assert_hel
 if old not in s:
     raise SystemExit("Cannot locate __update_lru_size lock assertion point")
 s = s.replace(old, new, 1)
-for reclaiming in ("false", "true"):
-    old = "enum lru_list lru = page_lru(page);\n\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"
+old = "enum lru_list lru = page_lru(page);\n\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"
 if s.count(old) != 2:
     raise SystemExit("Expected exactly two adapted add_page helper bodies; found %d" % s.count(old))
+for reclaiming in ("false", "true"):
     new = ("enum lru_list lru = page_lru(page);\n\n"
            f"\tif (lru_gen_add_page(lruvec, page, {reclaiming}))\n\t\treturn;\n\n"
            "\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));")
