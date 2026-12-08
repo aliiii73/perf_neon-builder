@@ -140,6 +140,46 @@ fi
 export PATH
 echo "-- Compiler: $("$CLANG_ROOT/bin/clang" --version | head -n 1)"
 
+
+if [[ "$OS" == "mglru-test" ]]; then
+    echo "-- Verifying IPSCCP in LLVM default -O2 pipeline..."
+    LLVM_OPT="$CLANG_ROOT/bin/opt"
+    if [ ! -x "$LLVM_OPT" ]; then
+        echo "-- ERROR: LLVM opt is missing; cannot verify IPSCCP pipeline."
+        exit 1
+    fi
+    IPSCCP_IR="$(mktemp /tmp/perf-neon-ipsccp-XXXXXX.ll)"
+    IPSCCP_LOG="$IPSCCP_IR.log"
+    cat > "$IPSCCP_IR" <<'IPSCCP_IR_EOF'
+source_filename = "perf-neon-ipsccp-probe"
+
+define internal i32 @ipsccp_constant() {
+entry:
+  ret i32 41
+}
+
+define i32 @ipsccp_probe() {
+entry:
+  %value = call i32 @ipsccp_constant()
+  ret i32 %value
+}
+IPSCCP_IR_EOF
+    if ! "$LLVM_OPT" -passes='default<O2>' -debug-pass-manager -disable-output "$IPSCCP_IR" 2>"$IPSCCP_LOG"; then
+        echo "-- ERROR: LLVM O2 pipeline probe failed."
+        tail -n 40 "$IPSCCP_LOG" || true
+        rm -f "$IPSCCP_IR" "$IPSCCP_LOG"
+        exit 1
+    fi
+    if ! grep -q "IPSCCPPass" "$IPSCCP_LOG"; then
+        echo "-- ERROR: IPSCCP was not observed in the LLVM O2 pass pipeline."
+        tail -n 80 "$IPSCCP_LOG" || true
+        rm -f "$IPSCCP_IR" "$IPSCCP_LOG"
+        exit 1
+    fi
+    echo "-- Verified: IPSCCPPass runs in the default LLVM -O2 pipeline."
+    rm -f "$IPSCCP_IR" "$IPSCCP_LOG"
+fi
+
 # Wrap the compiler with ccache when available (CI restores ~/.ccache).
 # The compiler identity includes the resolved clang version and the wrapper
 # hash, so a toolchain or wrapper change can never hit stale objects.
