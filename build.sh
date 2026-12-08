@@ -156,7 +156,7 @@ int ipsccp_probe(void)
     return ipsccp_constant();
 }
 IPSCCP_C_EOF
-    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -fdebug-pass-manager -S -emit-llvm "$IPSCCP_SRC" -o /dev/null 2>"$IPSCCP_LOG"; then
+    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -Xclang -fdebug-pass-manager -S -emit-llvm "$IPSCCP_SRC" -o /dev/null 2>"$IPSCCP_LOG"; then
         echo "-- ERROR: Clang O2 pipeline probe failed."
         tail -n 40 "$IPSCCP_LOG" || true
         rm -f "$IPSCCP_SRC" "$IPSCCP_LOG"
