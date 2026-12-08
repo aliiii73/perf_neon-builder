@@ -1,115 +1,59 @@
 #!/bin/bash
-# Experimental MGLRU backport for the Samsung SDM660 4.19 tree.
-# Apply upstream/Android MGLRU groundwork, implementation and follow-up fixes
-# in dependency order. CI stops at the first patch conflict.
-
-set -e
+# MGLRU backport for the Samsung SDM660 4.19 tree.
+# The patch series is taken from a maintained SDM660 4.19 kernel, not SDM845.
+set -euo pipefail
 
 # Reuse tested EEVDF configuration (including LTO/ThinLTO).
 source scripts/patches/a9y18qlte-eevdf-test.sh
+cd "$KERNEL_DIR"
 
-# Apply patch paths relative to the kernel source root.
-cd "$KERNEL_DIR" || exit 1
-
-# The SDM660 4.19 ARM64 tree predates the generic pgtable.h layout used by
-# the SDM845 reference commit. Use the conservative software-young fallback:
-# it is correct when hardware AF capability is unavailable in this tree.
+# This older ARM64 tree may not expose the helper required by MGLRU.
+# Fall back to software aging; do not pretend hardware AF support exists.
 python3 - <<'PY'
 from pathlib import Path
 p = Path("arch/arm64/include/asm/pgtable.h")
 s = p.read_text()
-anchor = "extern int kern_addr_valid(unsigned long addr);"
-stub = """extern int kern_addr_valid(unsigned long addr);
+if "arch_has_hw_pte_young" not in s:
+    anchor = "extern int kern_addr_valid(unsigned long addr);"
+    if anchor not in s:
+        raise SystemExit("Cannot locate ARM64 pgtable fallback insertion point")
+    s = s.replace(anchor, anchor + """
 
-/* Conservative fallback for MGLRU on this older ARM64 page-table layout. */
+/* MGLRU fallback: use software accessed-bit tracking on this ARM64 tree. */
 static inline bool arch_has_hw_pte_young(void)
 {
-	return false;
+\treturn false;
 }
-"""
-if "arch_has_hw_pte_young" not in s:
-    if anchor not in s:
-        raise SystemExit("MGLRU ARM64 adaptation anchor not found")
-    p.write_text(s.replace(anchor, stub, 1))
+""", 1)
+    p.write_text(s)
 PY
 
-# Apply the MGLRU groundwork. The reference hunk for LRU wrappers
-# assumes a newer signature; adapt wrappers to this tree's (page, lruvec, lru) API.
-curl -sL --fail --retry 3 \
-  -H "Accept: application/vnd.github.patch" \
-  "https://api.github.com/repos/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commits/8219d10d1ee2b4323ec4a59ae02a028a31a53cd4" \
-  -o /tmp/mglru-groundwork.patch
-patch -s -p1 --fuzz=5 < /tmp/mglru-groundwork.patch || true
-
-python3 - <<'PY'
-from pathlib import Path
-import re
-p = Path("include/linux/mm_inline.h")
-s = p.read_text()
-required = ("lru_gen_add_page", "lru_gen_del_page", "lru_gen_update_size")
-if not all(x in s for x in required):
-    raise SystemExit("MGLRU groundwork core did not apply completely; refusing to continue")
-
-def replace_func(name, body):
-    global s
-    pattern = r"static __always_inline void " + name + r"\(struct page \*page,\s*struct lruvec \*lruvec, enum lru_list lru\)\s*\{.*?\n\}"
-    updated, n = re.subn(pattern, body, s, count=1, flags=re.S)
-    if n != 1:
-        raise SystemExit("Could not adapt " + name + "() to the SDM660 4.19 signature")
-    s = updated
-
-replace_func("add_page_to_lru_list", """static __always_inline void add_page_to_lru_list(struct page *page,
-\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
-{
-\tif (lru_gen_add_page(lruvec, page, false))
-\t\treturn;
-\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));
-\tlist_add(&page->lru, &lruvec->lists[lru]);
-}""")
-replace_func("add_page_to_lru_list_tail", """static __always_inline void add_page_to_lru_list_tail(struct page *page,
-\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
-{
-\tif (lru_gen_add_page(lruvec, page, true))
-\t\treturn;
-\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));
-\tlist_add_tail(&page->lru, &lruvec->lists[lru]);
-}""")
-replace_func("del_page_from_lru_list", """static __always_inline void del_page_from_lru_list(struct page *page,
-\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
-{
-\tif (lru_gen_del_page(lruvec, page, false))
-\t\treturn;
-\tlist_del(&page->lru);
-\tupdate_lru_size(lruvec, lru, page_zonenum(page), -hpage_nr_pages(page));
-}""")
-p.write_text(s)
-PY
-
+# First align the old 4.19 LRU helper API with the interface expected by
+# the SDM660 MGLRU backport. These are prerequisite cleanups from the same tree.
 apply_patches \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/a6e211cce3e9b062034a92ee9d1d7f2362030345.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/1b2cf9ee1079321e308365e5b5405c948b39c543.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/1e52793977083ab91f8a84ac2ee9861f40873ad5.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/2ce2cae8bb2b2e23ef19f5255c3fafa26d589333.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/b87ae17b9ed7dbc1bf3fe5b750680785c10593ca.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/90fd169da56327e8c0c0a1d464e847ddba17d716.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/07204830b9c75fcfce255ee6c7ad238804b7a352.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/3d3f502f03c464b3967f2418d5b1c981fc13207c.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/4187ead8e2224446c99b09ec0151b024d7c70b0f.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/079a4a077fa770bb74df1b0073dc180592db40b5.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/e367cc9eabacc58e7425e22f994429de5b7f4db7.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/5b066aff075012b7baf3c980e0a83c70e59493b2.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/7cdd24277130c7e89cbc0601b25ba13731775738.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/0556b51a57069cd298e23bc1268918ad71be4897.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/7f6848c0b002912fef178be7c5d5b438d8116a47.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/27b5cf323d08a75389a1d4c3b8cfa0e5ac052c81.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/3bafd8346bf8c3a1ff811d32cf2671114f85501c.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/c7994f0d3f86e305e30c2c4cef24ed090408578a.patch"
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/e85c9bda142ae90284ce0b9b84c9acefa811833e.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/98bc94e9aa756c19f572cf12407b85ad008ac819.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/910aedc78d2f04a8e983491538573dacd009dc1a.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1bfa2b453ae193fd38795f4ce6b0fc4c9be7c8bf.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/33a63bde74d714b357d490ef173d3bd3b631ee7d.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/569ced3b8aa12990ad098e61ed60450c02f9ddba.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/8928941274eb5da57af467ae9720c231b07b1b60.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/bf2f621f1e2827cddf9ba7ecc5733934f105b1e3.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/ee5116c23e89cd79406d3412e31a94287118b934.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/a2cd91c0dbf0bf18addad1abc5fe75048ca198b2.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" \
+  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/2650a147056d3c81a03bcc9ca69cc0f923ddf3c3.patch"
 
-# Enable the real Kconfig options only after all implementation patches apply.
-set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y
+# Do not let a config-only success hide a missing implementation.
+grep -q '^CONFIG_LRU_GEN=y$' .config || {
+    echo "ERROR: CONFIG_LRU_GEN was not enabled by olddefconfig"
+    exit 1
+}
+grep -q '^CONFIG_LRU_GEN_ENABLED=y$' .config || {
+    echo "ERROR: CONFIG_LRU_GEN_ENABLED was not enabled by olddefconfig"
+    exit 1
+}
 
-echo "-- MGLRU enabled in $FINAL_DEFCONFIG"
-
-cd ..
-
-cd ..
+echo "MGLRU SDM660 backport patches applied; configuration verified."
