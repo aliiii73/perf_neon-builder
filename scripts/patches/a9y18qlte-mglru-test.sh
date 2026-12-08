@@ -37,6 +37,38 @@ clean, merge, kept, skipped = [], [], [], []
 merge_paths = {"mm/swap.c", "mm/vmscan.c"}
 skip_paths = {"arch/arm64/configs/fleur_defconfig", "kernel/memremap.c"}
 
+def recalc_hunk_counts(patch_text):
+    lines = patch_text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines):
+        match = re.match(r"^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(.*?)(\\n?)$", lines[i])
+        if not match:
+            i += 1
+            continue
+        old_start, old_span, new_start, new_span, suffix, newline = match.groups()
+        old_count = 0
+        new_count = 0
+        j = i + 1
+        while j < len(lines) and not lines[j].startswith("@@ ") and not lines[j].startswith("diff --git "):
+            line = lines[j]
+            if line.startswith(" "):
+                old_count += 1
+                new_count += 1
+            elif line.startswith("-"):
+                old_count += 1
+            elif line.startswith("+"):
+                new_count += 1
+            elif line.startswith("\\\\"):
+                pass
+            else:
+                raise SystemExit(f"Unexpected line while recalculating unified hunk: {line!r}")
+            j += 1
+        old_part = f"{old_start},{old_count}" if old_count != 1 or old_span is not None else old_start
+        new_part = f"{new_start},{new_count}" if new_count != 1 or new_span is not None else new_start
+        lines[i] = f"@@ -{old_part} +{new_part} @@{suffix}{newline}"
+        i = j
+    return "".join(lines)
+
 for i, match in enumerate(matches):
     end = matches[i + 1].start() if i + 1 < len(matches) else len(src)
     chunk = src[match.start():end]
@@ -66,6 +98,7 @@ for i, match in enumerate(matches):
                     if removed != 1:
                         raise SystemExit(f"Expected one redundant Fleux addition for {member}, found {removed}")
                     print(f"Reused existing SDM660 struct zone member: {member}")
+            chunk = recalc_hunk_counts(chunk)
         clean.append(chunk)
     kept.append(path_a)
 
