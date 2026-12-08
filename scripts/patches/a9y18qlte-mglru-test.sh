@@ -5,6 +5,12 @@
 
 set -e
 
+# Reuse tested EEVDF configuration (including LTO/ThinLTO).
+source scripts/patches/a9y18qlte-eevdf-test.sh
+
+# Apply patch paths relative to the kernel source root.
+cd "$KERNEL_DIR" || exit 1
+
 apply_patches \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/35f5347f4c3872c568e0ab9771976cf9aeff10d9.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/8219d10d1ee2b4323ec4a59ae02a028a31a53cd4.patch" \
@@ -32,5 +38,7 @@ apply_patches \
 set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y
 
 echo "-- MGLRU enabled in $FINAL_DEFCONFIG"
+
+cd ..
 
 cd ..
