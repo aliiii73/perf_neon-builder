@@ -265,6 +265,66 @@ path.write_text(source)
 print("Adapted MGLRU exceptional-entry check to the SDM660 XArray-backed radix-tree API")
 PY
 
+# Fleux's parent branch exported __radix_tree_create() and exposed the
+# exceptional-entry predicate. The SDM660 tree uses XArray-backed radix
+# trees: export its existing slot-creation helper and provide the matching
+# XArray value-entry predicate. Keep the helper implementation unchanged.
+python3 - <<'PY'
+from pathlib import Path
+
+header = Path("include/linux/radix-tree.h")
+source = header.read_text()
+if "radix_tree_exceptional_entry(" not in source:
+    anchor = """static inline int radix_tree_exception(void *arg)
+{
+	return unlikely((unsigned long)arg & RADIX_TREE_ENTRY_MASK);
+}
+"""
+    if source.count(anchor) != 1:
+        raise SystemExit("Cannot locate unique radix_tree_exception() helper")
+    replacement = anchor + """
+/*
+ * XArray-backed radix trees encode exceptional/value entries with bit 0.
+ * Internal nodes use the 10b encoding and must not be treated as values.
+ */
+static inline int radix_tree_exceptional_entry(void *arg)
+{
+	return xa_is_value(arg);
+}
+"""
+    source = source.replace(anchor, replacement)
+    print("Added XArray-compatible radix_tree_exceptional_entry()")
+else:
+    print("radix_tree_exceptional_entry() compatibility helper already exists")
+
+prototype = """int __radix_tree_create(struct radix_tree_root *, unsigned long index,
+			unsigned order, struct radix_tree_node **nodep,
+			void __rcu ***slotp);
+"""
+if "__radix_tree_create(" not in source:
+    anchor = "int __radix_tree_insert(struct radix_tree_root *, unsigned long index,\n"
+    if source.count(anchor) != 1:
+        raise SystemExit("Cannot locate unique __radix_tree_insert() declaration")
+    source = source.replace(anchor, prototype + anchor)
+    print("Added __radix_tree_create() declaration")
+else:
+    print("__radix_tree_create() declaration already exists")
+header.write_text(source)
+
+implementation = Path("lib/radix-tree.c")
+source = implementation.read_text()
+old_decl = "static int __radix_tree_create(struct radix_tree_root *root,"
+new_decl = "int __radix_tree_create(struct radix_tree_root *root,"
+if source.count(old_decl) == 1:
+    source = source.replace(old_decl, new_decl)
+elif source.count(new_decl) == 1:
+    print("__radix_tree_create() is already externally visible")
+else:
+    raise SystemExit("Cannot uniquely locate __radix_tree_create() implementation")
+implementation.write_text(source)
+print("Exported the existing XArray-backed slot-creation helper without changing its body")
+PY
+
 # Normalize only newly-added lines flagged by diff --check; do not
 # reformat unrelated legacy Qualcomm code in these large VM files.
 python3 - <<'PY'
