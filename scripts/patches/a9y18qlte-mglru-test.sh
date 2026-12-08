@@ -47,26 +47,26 @@ import re
 p = Path("include/linux/mm_inline.h")
 s = p.read_text()
 pattern = re.compile(
-    r"(static __always_inline void add_page_to_lru_list(?:_tail)?\\(struct page \\*page,\\n"
-    r"\\s*struct lruvec \\*lruvec), enum lru_list lru\\)\\n\\{"
+    r"(static __always_inline void add_page_to_lru_list(?:_tail)?\(struct page \*page,\n"
+    r"\s*struct lruvec \*lruvec), enum lru_list lru\)\n\{"
 )
-s, n = pattern.subn(r"\\1)\\n{\\n\\tenum lru_list lru = page_lru(page);", s)
+s, n = pattern.subn(r"\1)\n{\n\tenum lru_list lru = page_lru(page);", s)
 if n != 2:
     raise SystemExit(f"mm_inline.h: expected 2 add_page helper declarations, found {n}")
 p.write_text(s)
 
-call_re = re.compile(r"^(\\s*add_page_to_lru_list(?:_tail)?\\([^,\\n]+,\\s*[^,\\n]+),\\s*.*\\);$")
+call_re = re.compile(r"^(\s*add_page_to_lru_list(?:_tail)?\([^,\n]+,\s*[^,\n]+),\s*.*\);$")
 for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 3)):
     p = Path(name)
     lines = p.read_text().splitlines()
     out, n = [], 0
     for line in lines:
-        new_line, count = call_re.subn(r"\\1);", line)
+        new_line, count = call_re.subn(r"\1);", line)
         n += count
         out.append(new_line)
     if n != expected:
         raise SystemExit(f"{name}: expected {expected} add_page calls, found {n}")
-    p.write_text("\\n".join(out) + "\\n")
+    p.write_text("\n".join(out) + "\n")
 print("Adapted add_page helper API and 10 call sites.")
 PY
 
@@ -91,23 +91,34 @@ python3 - <<'PY'
 from pathlib import Path
 import re
 src = Path("/tmp/upstream-mglru-mm_inline.h").read_text()
-m = re.search(r"#ifdef CONFIG_LRU_GEN\\n.*?#endif /\\* CONFIG_LRU_GEN \\*/", src, re.S)
+m = re.search(r"#ifdef CONFIG_LRU_GEN\n.*?#endif /\* CONFIG_LRU_GEN \*/", src, re.S)
 if not m:
     raise SystemExit("Cannot extract upstream MGLRU helper block")
 p = Path("include/linux/mm_inline.h")
 s = p.read_text()
-anchor = "#define lru_to_page(head) (list_entry((head)->prev, struct page, lru))\\n"
+anchor = "#define lru_to_page(head) (list_entry((head)->prev, struct page, lru))\n"
 if s.count(anchor) != 1 or "lru_gen_add_page" in s:
     raise SystemExit("Unexpected mm_inline.h structure; refusing MGLRU insertion")
-s = s.replace(anchor, anchor + "\\n" + m.group(0) + "\\n", 1)
-s = s.replace("struct pglist_data *pgdat = lruvec_pgdat(lruvec);\\n\\n\\t__mod_node_page_state",
-              "struct pglist_data *pgdat = lruvec_pgdat(lruvec);\\n\\n\\tlockdep_assert_held(&pgdat->lru_lock);\\n\\n\\t__mod_node_page_state", 1)
-s = s.replace("enum lru_list lru = page_lru(page);\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));",
-              "enum lru_list lru = page_lru(page);\\n\\n\\tif (lru_gen_add_page(lruvec, page, false))\\n\\t\\treturn;\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));", 1)
-s = s.replace("enum lru_list lru = page_lru(page);\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));",
-              "enum lru_list lru = page_lru(page);\\n\\n\\tif (lru_gen_add_page(lruvec, page, true))\\n\\t\\treturn;\\n\\n\\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));", 1)
-needle = "static __always_inline void del_page_from_lru_list(struct page *page,\\n\\t\\t\\t\\tstruct lruvec *lruvec)\\n{\\n\\tlist_del(&page->lru);"
-repl = "static __always_inline void del_page_from_lru_list(struct page *page,\\n\\t\\t\\t\\tstruct lruvec *lruvec)\\n{\\n\\tif (lru_gen_del_page(lruvec, page, false))\\n\\t\\treturn;\\n\\n\\tlist_del(&page->lru);"
+s = s.replace(anchor, anchor + "\n" + m.group(0) + "\n", 1)
+old = "struct pglist_data *pgdat = lruvec_pgdat(lruvec);\n\n\t__mod_node_page_state"
+new = "struct pglist_data *pgdat = lruvec_pgdat(lruvec);\n\n\tlockdep_assert_held(&pgdat->lru_lock);\n\n\t__mod_node_page_state"
+if old not in s:
+    raise SystemExit("Cannot locate __update_lru_size lock assertion point")
+s = s.replace(old, new, 1)
+for reclaiming in ("false", "true"):
+    old = "enum lru_list lru = page_lru(page);\n\n\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));"
+    new = ("enum lru_list lru = page_lru(page);\n\n"
+           f"\tif (lru_gen_add_page(lruvec, page, {reclaiming}))\n\t\treturn;\n\n"
+           "\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));")
+    if old not in s:
+        raise SystemExit(f"Cannot locate add_page helper for reclaiming={reclaiming}")
+    s = s.replace(old, new, 1)
+needle = ("static __always_inline void del_page_from_lru_list(struct page *page,\n"
+          "\t\t\t\tstruct lruvec *lruvec)\n{\n\tlist_del(&page->lru);")
+repl = ("static __always_inline void del_page_from_lru_list(struct page *page,\n"
+        "\t\t\t\tstruct lruvec *lruvec)\n{\n"
+        "\tif (lru_gen_del_page(lruvec, page, false))\n\t\treturn;\n\n"
+        "\tlist_del(&page->lru);")
 if needle not in s:
     raise SystemExit("Cannot locate del_page_from_lru_list for MGLRU hook")
 s = s.replace(needle, repl, 1)
@@ -119,8 +130,6 @@ PY
 
 # Continue with the remaining MGLRU series.
 apply_patches \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch" \
-  "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/910aedc78d2f04a8e983491538573dacd009dc1a.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1bfa2b453ae193fd38795f4ce6b0fc4c9be7c8bf.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/33a63bde74d714b357d490ef173d3bd3b631ee7d.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/569ced3b8aa12990ad098e61ed60450c02f9ddba.patch" \
