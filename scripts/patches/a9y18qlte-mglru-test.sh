@@ -33,9 +33,59 @@ if "arch_has_hw_pte_young" not in s:
     p.write_text(s.replace(anchor, stub, 1))
 PY
 
+# Apply the MGLRU groundwork. The reference hunk for LRU wrappers
+# assumes a newer signature; adapt wrappers to this tree's (page, lruvec, lru) API.
+curl -sL --fail --retry 3 \
+  -H "Accept: application/vnd.github.patch" \
+  "https://api.github.com/repos/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commits/8219d10d1ee2b4323ec4a59ae02a028a31a53cd4" \
+  -o /tmp/mglru-groundwork.patch
+patch -s -p1 --fuzz=5 < /tmp/mglru-groundwork.patch || true
+
+python3 - <<'PY'
+from pathlib import Path
+import re
+p = Path("include/linux/mm_inline.h")
+s = p.read_text()
+required = ("lru_gen_add_page", "lru_gen_del_page", "lru_gen_update_size")
+if not all(x in s for x in required):
+    raise SystemExit("MGLRU groundwork core did not apply completely; refusing to continue")
+
+def replace_func(name, body):
+    global s
+    pattern = r"static __always_inline void " + name + r"\(struct page \*page,\s*struct lruvec \*lruvec, enum lru_list lru\)\s*\{.*?\n\}"
+    updated, n = re.subn(pattern, body, s, count=1, flags=re.S)
+    if n != 1:
+        raise SystemExit("Could not adapt " + name + "() to the SDM660 4.19 signature")
+    s = updated
+
+replace_func("add_page_to_lru_list", """static __always_inline void add_page_to_lru_list(struct page *page,
+\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
+{
+\tif (lru_gen_add_page(lruvec, page, false))
+\t\treturn;
+\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));
+\tlist_add(&page->lru, &lruvec->lists[lru]);
+}""")
+replace_func("add_page_to_lru_list_tail", """static __always_inline void add_page_to_lru_list_tail(struct page *page,
+\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
+{
+\tif (lru_gen_add_page(lruvec, page, true))
+\t\treturn;
+\tupdate_lru_size(lruvec, lru, page_zonenum(page), hpage_nr_pages(page));
+\tlist_add_tail(&page->lru, &lruvec->lists[lru]);
+}""")
+replace_func("del_page_from_lru_list", """static __always_inline void del_page_from_lru_list(struct page *page,
+\t\t\t\tstruct lruvec *lruvec, enum lru_list lru)
+{
+\tif (lru_gen_del_page(lruvec, page, false))
+\t\treturn;
+\tlist_del(&page->lru);
+\tupdate_lru_size(lruvec, lru, page_zonenum(page), -hpage_nr_pages(page));
+}""")
+p.write_text(s)
+PY
+
 apply_patches \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/8219d10d1ee2b4323ec4a59ae02a028a31a53cd4.patch" \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/8280676fefe28b758483f7aa64e9b11192a94eac.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/a6e211cce3e9b062034a92ee9d1d7f2362030345.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/1b2cf9ee1079321e308365e5b5405c948b39c543.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/1e52793977083ab91f8a84ac2ee9861f40873ad5.patch" \
