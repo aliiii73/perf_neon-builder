@@ -32,3 +32,5 @@ jobs:
 # Trigger the SDM660-native MGLRU backport validation.
 
 # Trigger MGLRU validation with the corrected SDM660 API adaptation.
+
+# Re-trigger MGLRU validation after adding reject diagnostics.
