@@ -36,7 +36,7 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch"
 
 # Adapt the 98bc94e9 API cleanup to this tree's exact helper call sites.
-# Use line-oriented parsing (no multiline source literals), and verify every edit.
+# Line-oriented parsing avoids fragile embedded multiline C literals.
 python3 - <<'PY'
 from pathlib import Path
 import re
@@ -45,31 +45,34 @@ p = Path("include/linux/mm_inline.h")
 lines = p.read_text().splitlines()
 changed = 0
 for i, line in enumerate(lines):
-    if re.match(r"static __always_inline void add_page_to_lru_list(?:_tail)?\\(struct page \\*page,", line):
+    if re.match(r"static __always_inline void add_page_to_lru_list(?:_tail)?\(struct page \*page,", line):
         if i + 2 >= len(lines):
             raise SystemExit("mm_inline.h: truncated LRU helper declaration")
         decl = lines[i + 1]
         if "struct lruvec *lruvec, enum lru_list lru)" not in decl:
             raise SystemExit(f"mm_inline.h: unexpected helper declaration: {decl}")
         lines[i + 1] = decl.replace("struct lruvec *lruvec, enum lru_list lru)", "struct lruvec *lruvec)")
-        lines.insert(i + 2, "\\tenum lru_list lru = page_lru(page);")
+        lines.insert(i + 2, "\tenum lru_list lru = page_lru(page);")
         changed += 1
 if changed != 2:
     raise SystemExit(f"mm_inline.h: expected 2 helper declarations, changed {changed}")
-p.write_text("\\n".join(lines) + "\\n")
+p.write_text("\n".join(lines) + "\n")
 
-# The new helpers derive the destination list from the page flags. This tree
-# has six add-helper call sites in swap.c; transform only the known helper
-# calls and verify the exact count before writing.
-call_re = re.compile(r"(add_page_to_lru_list(?:_tail)?\\(\\s*[^,()]+\\s*,\\s*[^,()]+\\s*),\\s*[^()]+(\\))")
+# Each invocation is on one source line. Remove only the third argument.
+call_re = re.compile(r"^(\s*add_page_to_lru_list(?:_tail)?\([^,\n]+,\s*[^,\n]+),\s*.*\);$")
 total = 0
 for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 0)):
     p = Path(name)
-    s = p.read_text()
-    s2, n = call_re.subn(r"\\1\\2", s)
+    lines = p.read_text().splitlines()
+    n = 0
+    out = []
+    for line in lines:
+        new_line, count = call_re.subn(r"\1);", line)
+        n += count
+        out.append(new_line)
     if n != expected:
         raise SystemExit(f"{name}: expected {expected} LRU helper calls, found {n}")
-    p.write_text(s2)
+    p.write_text("\n".join(out) + "\n")
     total += n
 print(f"Adapted 2 helper declarations and {total} call sites.")
 PY
