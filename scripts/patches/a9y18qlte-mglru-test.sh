@@ -218,6 +218,28 @@ fi
 
 # Keep the builder's normal working-tree patch flow; no staged changes needed.
 git reset -q -- mm/swap.c mm/vmscan.c
+# Adapt Fleux's page-table walk to this SDM660 tree's mmap_lock name.
+# The target's struct mm_struct exposes mmap_lock (rw_semaphore), not mmap_sem.
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("mm/vmscan.c")
+source = path.read_text()
+old = "mm->mmap_sem"
+count = source.count(old)
+if count != 2:
+    raise SystemExit(
+        f"Expected exactly 2 Fleux mmap_sem references in mm/vmscan.c, found {count}"
+    )
+source = source.replace(old, "mm->mmap_lock")
+if "mm->mmap_sem" in source:
+    raise SystemExit("Legacy mmap_sem reference remains after API adaptation")
+if source.count("mm->mmap_lock") < 2:
+    raise SystemExit("mmap_lock adaptation did not retain both lock operations")
+path.write_text(source)
+print("Adapted both MGLRU page-table-walk lock operations: mmap_sem -> mmap_lock")
+PY
+
 # Normalize only newly-added lines flagged by diff --check; do not
 # reformat unrelated legacy Qualcomm code in these large VM files.
 python3 - <<'PY'
