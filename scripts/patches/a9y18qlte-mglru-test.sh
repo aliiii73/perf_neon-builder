@@ -11,8 +11,29 @@ source scripts/patches/a9y18qlte-eevdf-test.sh
 # Apply patch paths relative to the kernel source root.
 cd "$KERNEL_DIR" || exit 1
 
+# The SDM660 4.19 ARM64 tree predates the generic pgtable.h layout used by
+# the SDM845 reference commit. Use the conservative software-young fallback:
+# it is correct when hardware AF capability is unavailable in this tree.
+python3 - <<'PY'
+from pathlib import Path
+p = Path("arch/arm64/include/asm/pgtable.h")
+s = p.read_text()
+anchor = "extern int kern_addr_valid(unsigned long addr);"
+stub = """extern int kern_addr_valid(unsigned long addr);
+
+/* Conservative fallback for MGLRU on this older ARM64 page-table layout. */
+static inline bool arch_has_hw_pte_young(void)
+{
+	return false;
+}
+"""
+if "arch_has_hw_pte_young" not in s:
+    if anchor not in s:
+        raise SystemExit("MGLRU ARM64 adaptation anchor not found")
+    p.write_text(s.replace(anchor, stub, 1))
+PY
+
 apply_patches \
-  "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/35f5347f4c3872c568e0ab9771976cf9aeff10d9.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/8219d10d1ee2b4323ec4a59ae02a028a31a53cd4.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/8280676fefe28b758483f7aa64e9b11192a94eac.patch" \
   "https://github.com/shinichi-c/Dynamic_kernel_4.19_oneplus_sdm845/commit/a6e211cce3e9b062034a92ee9d1d7f2362030345.patch" \
