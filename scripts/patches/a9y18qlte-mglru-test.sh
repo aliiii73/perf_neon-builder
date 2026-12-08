@@ -32,3 +32,5 @@ apply_patches \
 set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y
 
 echo "-- MGLRU enabled in $FINAL_DEFCONFIG"
+
+cd ..
