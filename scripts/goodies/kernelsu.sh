@@ -1,15 +1,15 @@
 #!/bin/bash
 
 # Export KernelSU variables
-SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
-KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh"
+SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/mainline/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
+KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh"
 KSU_SETUP_BRANCH="main"
-KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh"
+KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/mainline/Patches/susfs_inline_hook_patches.sh"
 
 # Run KernelSU setup script
 cd $KERNEL_DIR
 echo "-- KernelSU: Running setup script..."
-curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_SETUP_BRANCH" &> /dev/null || { echo "-- Fatal: KSU setup script failed to download/run!"; exit 1; }
+curl -fsSL --retry 3 "$KSU_SETUP_URI" | bash -s "$KSU_SETUP_BRANCH" || { echo "-- Fatal: KSU setup script failed to download/run!"; exit 1; }
 
 # Enable KernelSU Configs
 echo "-- KernelSU: Enabling configs..."
@@ -145,7 +145,7 @@ fi
 
 # Then after allat, apply hooks
 echo "-- KernelSU: Applying hooks..."
-curl -LSs --fail --retry 3 "$KSU_HOOK" | bash &> /dev/null || { echo "Fatal: KSU setup script failed to download/run!"; exit 1; }
+curl -fsSL --retry 3 "$KSU_HOOK" | bash || { echo "Fatal: KSU hook script failed to download/run!"; exit 1; }
 
 # Also ducttape hooks
 if [[ "$KERNEL_VERSION" == "4.14" ]]; then
