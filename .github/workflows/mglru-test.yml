@@ -40,3 +40,5 @@ jobs:
 # Re-run after removing the redundant LRU helper rewrite that conflicted with patch 910aedc.
 
 # Trigger portable MGLRU patch filtering validation.
+
+# Trigger build with the Fleux 4.19.325 MGLRU source backport.
