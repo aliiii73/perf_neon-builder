@@ -36,3 +36,5 @@ jobs:
 # Trigger MGLRU validation with the corrected SDM660 API adaptation.
 
 # Re-trigger MGLRU validation after adding reject diagnostics.
+
+# Re-run after removing the redundant LRU helper rewrite that conflicted with patch 910aedc.
