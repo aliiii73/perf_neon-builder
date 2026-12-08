@@ -39,41 +39,6 @@ apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/e85c9bda142ae90284ce0b9b84c9acefa811833e.patch" \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/02c129585eab5a0a8507731b404b7468e4dc36a7.patch"
 
-# Adapt the 98bc94e9 API cleanup to this tree's exact helper call sites.
-# Keep the enum declaration INSIDE each function body (after the opening brace).
-python3 - <<'PY'
-from pathlib import Path
-import re
-
-p = Path("include/linux/mm_inline.h")
-s = p.read_text()
-pattern = re.compile(
-    r"(static __always_inline void add_page_to_lru_list(?:_tail)?\(struct page \*page,\n"
-    r"\s*struct lruvec \*lruvec), enum lru_list lru\)\n\{"
-)
-s, n = pattern.subn(r"\1)\n{\n\tenum lru_list lru = page_lru(page);", s)
-if n != 2:
-    raise SystemExit(f"mm_inline.h: expected 2 helper declarations to adapt, found {n}")
-p.write_text(s)
-
-call_re = re.compile(r"^(\s*add_page_to_lru_list(?:_tail)?\([^,\n]+,\s*[^,\n]+),\s*.*\);$")
-total = 0
-for name, expected in (("mm/memcontrol.c", 1), ("mm/swap.c", 6), ("mm/vmscan.c", 3)):
-    p = Path(name)
-    lines = p.read_text().splitlines()
-    out = []
-    n = 0
-    for line in lines:
-        new_line, count = call_re.subn(r"\1);", line)
-        n += count
-        out.append(new_line)
-    if n != expected:
-        raise SystemExit(f"{name}: expected {expected} LRU helper calls, found {n}")
-    p.write_text("\n".join(out) + "\n")
-    total += n
-print(f"Adapted 2 helper declarations and {total} call sites.")
-PY
-
 # Continue with the remaining MGLRU series.
 apply_patches \
   "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/1a272b794c3177991074d69d8d73d07c6803ec36.patch" \
