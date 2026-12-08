@@ -8,6 +8,8 @@ on:
       - 'devices/a9y18qlte/mglru-test.conf'
       - 'scripts/patches/a9y18qlte-mglru-test.sh'
       - '.github/workflows/mglru-test.yml'
+      - 'build.sh'
+      - 'scripts/patches.sh'
 
 jobs:
   setup:
