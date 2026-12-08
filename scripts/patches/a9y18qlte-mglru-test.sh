@@ -307,8 +307,8 @@ apply_patches \
 
 # 14e19 is a 4.19 mis-merge fix from a sibling tree. Its mm/swap.c hunk
 # targets lru_deactivate_fn(), while this target has the older
-# lru_deactivate_file_fn(). Adapt the equivalent behavior below and keep
-# the existing vm_area_struct API so old call sites remain valid.
+# lru_deactivate_file_fn(). Keep swap.h's prototype removal and adapt the
+# internal flags signature; the final patch restores a legacy inline wrapper.
 echo "-- Applying 14e19 MGLRU 4.19 fix (target-specific mm/swap.c adaptation)"
 curl -sL --fail --retry 3 "https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419/commit/14e19fff8cd25a7174dd135c63f8b5f67d837447.patch" -o /tmp/mglru-14e19.patch || { echo "Fatal: could not download 14e19 patch"; exit 1; }
 test -s /tmp/mglru-14e19.patch || { echo "Fatal: empty 14e19 patch"; exit 1; }
@@ -333,15 +333,15 @@ for i, m in enumerate(matches):
     if indent:
         block = "\n".join(line[len(indent):] if line.startswith(indent) else line
                           for line in block.splitlines()) + "\n"
-    if path in ("mm/swap.c", "include/linux/swap.h"):
+    if path == "mm/swap.c":
         skipped.add(path)
         continue
     if not block.startswith("diff --git a/"):
         raise SystemExit("14e19 filter: malformed file diff")
     kept.append(block)
 
-if skipped != {"mm/swap.c", "include/linux/swap.h"} or not kept:
-    raise SystemExit("14e19 filter: did not isolate the two target-specific files")
+if skipped != {"mm/swap.c"} or not kept:
+    raise SystemExit("14e19 filter: did not isolate mm/swap.c for target-specific adaptation")
 out = "".join(kept)
 if not out.startswith("diff --git a/") or "diff --git From " in out:
     raise SystemExit("14e19 filter: malformed filtered patch")
@@ -360,12 +360,19 @@ from pathlib import Path
 p = Path("mm/swap.c")
 s = p.read_text()
 
-# Preserve the old 4.19 vm_area_struct API, but suppress PG_active when
-# MGLRU is enabled; MGLRU assigns the generation during LRU insertion.
+# Use 14e19's internal flags API. Patch 2650 adds the old vm_area_struct
+# wrapper to swap.h, preserving every legacy call site.
+old_sig = """void lru_cache_add_active_or_unevictable(struct page *page,
+					 struct vm_area_struct *vma)"""
+new_sig = """void lru_cache_add_active_or_unevictable(struct page *page,unsigned long vma_flags)"""
+if s.count(old_sig) != 1:
+    raise SystemExit("14e19 adaptation: expected one legacy active-or-unevictable definition")
+s = s.replace(old_sig, new_sig, 1)
+
 old = """if (likely((vma->vm_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED))
 		SetPageActive(page);
 	else if (!TestSetPageMlocked(page)) {"""
-new = """if (likely((vma->vm_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED)) {
+new = """if (likely((vma_flags & (VM_LOCKED | VM_SPECIAL)) != VM_LOCKED)) {
 		if (!lru_gen_enabled())
 			SetPageActive(page);
 	} else if (!TestSetPageMlocked(page)) {"""
