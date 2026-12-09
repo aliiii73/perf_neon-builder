@@ -2,6 +2,14 @@ name: A9y18qlte MGLRU experiment build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'devices/a9y18qlte/mglru-test.conf'
+      - 'scripts/patches/a9y18qlte-mglru-test.sh'
+      - '.github/workflows/mglru-test.yml'
+      - 'build.sh'
+      - 'scripts/patches.sh'
   push:
     branches: [master]
     paths:
