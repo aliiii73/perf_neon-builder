@@ -141,7 +141,7 @@ export PATH
 echo "-- Compiler: $("$CLANG_ROOT/bin/clang" --version | head -n 1)"
 
 
-if [[ "$OS" == "mglru-test" ]]; then
+if [[ "$OS" == "mglru-test" || "$OS" == "perf-neon" ]]; then
     echo "-- Verifying IPSCCP in the Clang -O2 optimization pipeline..."
     IPSCCP_SRC="$(mktemp /tmp/perf-neon-ipsccp-XXXXXX.c)"
     IPSCCP_LOG="$IPSCCP_SRC.log"
@@ -299,7 +299,7 @@ else
     config_step olddefconfig
     config_step silentoldconfig
 fi
-if [[ "$OS" == "mglru-test" ]]; then
+if [[ "$OS" == "mglru-test" || "$OS" == "perf-neon" ]]; then
     echo "-- Verifying effective MGLRU Kconfig..."
     grep -qx "CONFIG_LRU_GEN=y" out/.config || { echo "-- ERROR: CONFIG_LRU_GEN is not enabled after Kconfig resolution."; exit 1; }
     grep -qx "CONFIG_LRU_GEN_ENABLED=y" out/.config || { echo "-- ERROR: CONFIG_LRU_GEN_ENABLED is not enabled after Kconfig resolution."; exit 1; }
