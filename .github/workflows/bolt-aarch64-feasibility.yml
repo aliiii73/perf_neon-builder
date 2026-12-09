@@ -7,6 +7,7 @@ on:
     branches: [bolt-aarch64-feasibility]
     paths:
       - 'build.sh'
+      - 'devices/a9y18qlte/mglru-test.conf'
       - 'scripts/bolt-aarch64-preflight.sh'
       - 'scripts/goodies/kernelsu.sh'
       - 'scripts/goodies/baseband.sh'
@@ -116,15 +117,17 @@ jobs:
           text_relocs = []
           for line in relocs.splitlines():
               fields = line.split()
-              if len(fields) >= 3 and fields[2] in ("R_AARCH64_RELATIVE", "R_AARCH64_IRELATIVE"):
+              # Include every explicit AArch64 relocation type, not only
+              # RELATIVE/IRELATIVE. This kernel also has GOT GLOB_DAT entries.
+              if len(fields) >= 3 and re.fullmatch(r"R_AARCH64_[A-Z0-9_]+", fields[2]):
                   try:
                       address = int(fields[0], 16)
                   except ValueError:
                       continue
                   if text_start is not None and text_size is not None and text_start <= address < text_start + text_size:
-                      text_relocs.append((address, line))
-          print(f"text-relative-relocation count={len(text_relocs)}")
-          for _, line in text_relocs[:120]:
+                      text_relocs.append((address, fields[2], line))
+          print(f"text-dynamic-relocation count={len(text_relocs)}")
+          for _, _, line in text_relocs[:120]:
               print(line)
 
           print("=== BOLT failing relocation neighborhood ===")
@@ -136,9 +139,9 @@ jobs:
           if match:
               address = int(match.group(1), 16)
               print(f"address=0x{address:x}")
-              for reloc_address, line in text_relocs:
+              for reloc_address, reloc_type, line in text_relocs:
                   if reloc_address == address:
-                      print("matching relocation:", line)
+                      print("matching relocation:", reloc_type, line)
               prior = [item for item in markers if item[0] <= address]
               later = [item for item in markers if item[0] > address]
               print("nearest prior mapping symbols:", prior[-5:])
@@ -172,5 +175,4 @@ jobs:
             release_info.txt
             bolt-preflight.log
             vmlinux-reloc-audit.log
-            android_kernel_samsung_a9y18qlte/out/vmlinux
             neon-mglru-a9y18qlte-sdm660-${{ github.run_id }}.zip
