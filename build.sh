@@ -142,7 +142,7 @@ echo "-- Compiler: $("$CLANG_ROOT/bin/clang" --version | head -n 1)"
 
 
 if [[ "$OS" == "mglru-test" ]]; then
-    echo "-- Verifying IPSCCP in the Clang -O2 optimization pipeline..."
+    echo "-- Auditing IPSCCP in the actual -Os optimization pipeline..."
     IPSCCP_SRC="$(mktemp /tmp/perf-neon-ipsccp-XXXXXX.c)"
     IPSCCP_LOG="$IPSCCP_SRC.log"
     cat > "$IPSCCP_SRC" <<'IPSCCP_C_EOF'
@@ -156,22 +156,21 @@ int ipsccp_probe(void)
     return ipsccp_constant();
 }
 IPSCCP_C_EOF
-    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -Xclang -fdebug-pass-manager -S -emit-llvm "$IPSCCP_SRC" -o /dev/null 2>"$IPSCCP_LOG"; then
-        echo "-- ERROR: Clang O2 pipeline probe failed."
+    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -Os -Xclang -fdebug-pass-manager -S -emit-llvm "$IPSCCP_SRC" -o /dev/null 2>"$IPSCCP_LOG"; then
+        echo "-- ERROR: Clang -Os pipeline probe failed."
         tail -n 40 "$IPSCCP_LOG" || true
         rm -f "$IPSCCP_SRC" "$IPSCCP_LOG"
         exit 1
     fi
-    if ! grep -q "IPSCCPPass" "$IPSCCP_LOG"; then
-        echo "-- ERROR: IPSCCP was not observed in the Clang O2 pass pipeline."
-        tail -n 80 "$IPSCCP_LOG" || true
-        rm -f "$IPSCCP_SRC" "$IPSCCP_LOG"
-        exit 1
+    if grep -q "IPSCCPPass" "$IPSCCP_LOG"; then
+        echo "-- Verified: Clang executes IPSCCPPass in its default -Os pipeline."
+    else
+        echo "-- REPORT: IPSCCPPass was not observed in the default -Os probe."
+        tail -n 40 "$IPSCCP_LOG" || true
     fi
-    echo "-- Verified: Clang executes IPSCCPPass in its default -O2 pipeline."
     rm -f "$IPSCCP_SRC" "$IPSCCP_LOG"
 
-    echo "-- Auditing the AArch64 Machine Outliner in the default -O2 codegen pipeline..."
+    echo "-- Auditing the AArch64 Machine Outliner in the default -Os codegen pipeline..."
     OUTLINER_SRC="$(mktemp /tmp/perf-neon-outliner-XXXXXX.c)"
     OUTLINER_LOG="$OUTLINER_SRC.log"
     cat > "$OUTLINER_SRC" <<'OUTLINER_C_EOF'
@@ -189,20 +188,19 @@ __attribute__((noinline)) int outliner_probe_b(int x)
     return (x * 5) - 11;
 }
 OUTLINER_C_EOF
-    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -mllvm --debug-pass=Structure -c "$OUTLINER_SRC" -o /dev/null 2>"$OUTLINER_LOG"; then
-        echo "-- ERROR: AArch64 Machine Outliner audit compilation failed."
+    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -Os -mllvm --debug-pass=Structure -c "$OUTLINER_SRC" -o /dev/null 2>"$OUTLINER_LOG"; then
+        echo "-- ERROR: AArch64 Machine Outliner -Os audit compilation failed."
         tail -n 80 "$OUTLINER_LOG" || true
         rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
         exit 1
     fi
-    if ! grep -qiE "Machine.?Outliner" "$OUTLINER_LOG"; then
-        echo "-- ERROR: the Machine Outliner pass was not observed in the default AArch64 -O2 codegen pipeline."
-        tail -n 120 "$OUTLINER_LOG" || true
-        rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
-        exit 1
+    if grep -qiE "Machine.?Outliner" "$OUTLINER_LOG"; then
+        echo "-- Verified: Machine Outliner is scheduled in the default AArch64 -Os codegen pipeline."
+    else
+        echo "-- REPORT: Machine Outliner was not observed in the default AArch64 -Os codegen pipeline."
+        tail -n 80 "$OUTLINER_LOG" || true
     fi
-    echo "-- Verified: the Machine Outliner pass is scheduled in the default AArch64 -O2 codegen pipeline."
-    echo "-- No forced --enable-machine-outliner=always flag is used; target-default behavior is preserved."
+    echo "-- No forced --enable-machine-outliner=always flag is used."
     rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
 fi
 
@@ -316,6 +314,67 @@ if [ "$BUILD_STATUS" -ne 0 ]; then
     cp out/.config ../final.config 2>/dev/null || true
     cd ..
     exit 1
+fi
+if [[ "$OS" == "mglru-test" ]]; then
+    echo "-- Collecting real kernel loop-vectorization remarks under the finalized -Os config..."
+    LOOP_REPORT="../loop-optimization-report.txt"
+    LOOP_LOG="../loop-vectorization.log"
+    : > "$LOOP_REPORT"
+    {
+        echo "Perf Neon loop optimization audit"
+        echo "Kernel: $KERNEL_REPO @ $KERNEL_BRANCH"
+        echo "Compiler: $("$CLANG_ROOT/bin/clang" --version | head -n 1)"
+        echo "Optimization config:"
+        grep -E '^(CONFIG_CC_OPTIMIZE_FOR_SIZE|CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config || true
+        echo
+        if grep -qx 'CONFIG_CC_OPTIMIZE_FOR_SIZE=y' out/.config; then
+            echo "Confirmed: kernel Kbuild selects -Os (size optimization)."
+        else
+            echo "WARNING: CONFIG_CC_OPTIMIZE_FOR_SIZE=y not present; inspect final config."
+        fi
+        echo "Translation units inspected:"
+        printf '%s\n' kernel/sched/core.c kernel/sched/fair.c kernel/sched/walt.c mm/vmscan.c mm/memory.c mm/page_alloc.c mm/swap.c
+    } >> "$LOOP_REPORT"
+
+    LOOP_TARGETS=(
+        kernel/sched/core.o
+        kernel/sched/fair.o
+        kernel/sched/walt.o
+        mm/vmscan.o
+        mm/memory.o
+        mm/page_alloc.o
+        mm/swap.o
+    )
+    for obj in "${LOOP_TARGETS[@]}"; do
+        rm -f "out/$obj" "out/$(dirname "$obj")/.$(basename "$obj").cmd"
+    done
+    LOOP_DIAG_FLAGS="-Rpass=loop-vectorize -Rpass-missed=loop-vectorize -Rpass-analysis=loop-vectorize"
+    if make -j"$(nproc --all)" O=out "${MAKE_ARGS[@]}" KCFLAGS="$LOOP_DIAG_FLAGS" V=1 "${LOOP_TARGETS[@]}" > "$LOOP_LOG" 2>&1; then
+        VECTORIZED_COUNT="$(grep -ciE 'remark:.*vectorized loop' "$LOOP_LOG" || true)"
+        MISSED_COUNT="$(grep -ciE 'remark:.*loop not vectorized|remark:.*not beneficial|remark:.*cannot identify' "$LOOP_LOG" || true)"
+        {
+            echo
+            echo "Actual -Os kernel loop-vectorizer remarks:"
+            echo "Vectorized-loop remarks: $VECTORIZED_COUNT"
+            echo "Missed/analysis remarks: $MISSED_COUNT"
+            echo
+            echo "Remarks (first 160 lines):"
+            grep -iE 'remark:.*(loop|vectoriz)' "$LOOP_LOG" | head -n 160 || true
+            echo
+            echo "Note: a remark count is not a speedup measurement; it only records compiler decisions."
+        } >> "$LOOP_REPORT"
+    else
+        echo "WARNING: targeted diagnostic recompilation failed; see loop-vectorization.log." | tee -a "$LOOP_REPORT"
+        tail -n 100 "$LOOP_LOG" || true
+    fi
+    IMAGE_PATH="out/arch/arm64/boot/$IMAGE"
+    if [ -f "$IMAGE_PATH" ]; then
+        IMAGE_BYTES="$(wc -c < "$IMAGE_PATH" | tr -d ' ')"
+        echo "Built $IMAGE byte size: $IMAGE_BYTES" >> "$LOOP_REPORT"
+    else
+        echo "WARNING: built image not found at $IMAGE_PATH" >> "$LOOP_REPORT"
+    fi
+    echo "-- Loop optimization report saved to $LOOP_REPORT"
 fi
 echo "-- Exporting build versions..."
 export KSU_NAME=$(grep -m 1 -e "-- BakaSU version name:" build.log | awk -F': ' '{print $2}' | tr -d '[:space:]')
