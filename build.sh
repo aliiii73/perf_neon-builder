@@ -354,7 +354,6 @@ if [[ "$OS" == "mglru-test" ]]; then
     if ! make -j"$(nproc --all)" O=out "${MAKE_ARGS[@]}" KCFLAGS="$LOOP_DIAG_FLAGS" V=1 "${LOOP_TARGETS[@]}" > "$LOOP_LOG" 2>&1; then
         echo "-- ERROR: targeted loop-vectorization diagnostic compilation failed."
         tail -n 100 "$LOOP_LOG" || true
-        cp "$LOOP_LOG" ../loop-vectorization.log
         exit 1
     fi
     VECTORIZED_COUNT="$(grep -ciE 'remark:.*vectorized loop' "$LOOP_LOG" || true)"
@@ -370,7 +369,6 @@ if [[ "$OS" == "mglru-test" ]]; then
         echo
         echo "Note: a remark count is not a speedup measurement; it only records compiler decisions."
     } >> "$LOOP_REPORT"
-    cp "$LOOP_LOG" ../loop-vectorization.log
     IMAGE_PATH="out/arch/arm64/boot/$IMAGE"
     if [ -f "$IMAGE_PATH" ]; then
         IMAGE_BYTES="$(wc -c < "$IMAGE_PATH" | tr -d ' ')"
