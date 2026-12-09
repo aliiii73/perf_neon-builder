@@ -4,7 +4,12 @@
 Environment:
   TARGETS  Optional whitespace/comma separated selection. Each entry is either
            "device:os" (exact config) or "device" (every OS for that device).
-           When empty, every config in devices/ is selected.
+           When empty, every config in devices/ is selected, excluding the dedicated A9
+  Perf Neon release target unless INCLUDE_A9_PERF_NEON=true.
+
+Environment:
+  INCLUDE_A9_PERF_NEON  Allow the dedicated A9 Perf Neon config in manual test
+                        matrices. The generic public release leaves this unset.
 
 Output (stdout):
   {"include": [{"device": "sweet", "os": "lineage"}, ...]}
@@ -16,7 +21,7 @@ import os
 import sys
 
 
-def all_configs():
+def all_configs(include_a9_perf=False):
     entries = []
     for path in sorted(glob.glob("devices/*/*.conf")):
         os_name = os.path.splitext(os.path.basename(path))[0]
@@ -26,7 +31,7 @@ def all_configs():
         device_name = os.path.basename(os.path.dirname(path))
         if os_name.endswith("-test"):
             continue
-        if device_name == "a9y18qlte" and os_name == "perf-neon":
+        if device_name == "a9y18qlte" and os_name == "perf-neon" and not include_a9_perf:
             continue
         entries.append(
             {
@@ -38,8 +43,9 @@ def all_configs():
 
 
 def main():
-    available = all_configs()
     targets = os.environ.get("TARGETS", "").strip()
+    include_a9_perf = os.environ.get("INCLUDE_A9_PERF_NEON", "").lower() == "true"
+    available = all_configs(include_a9_perf=include_a9_perf)
 
     if not targets:
         selected = available
