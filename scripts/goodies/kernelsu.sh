@@ -1,15 +1,14 @@
 #!/bin/bash
 
 # Export KernelSU variables
-SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
-KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh"
-KSU_SETUP_BRANCH="main"
-KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh"
+SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/31004d77d036cb8a6fffb4668d6e7e8ea418a408/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
+KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/ed3c98302882e9e47b03e71586962d9dd4d151ec/kernel/setup.sh"
+KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/31004d77d036cb8a6fffb4668d6e7e8ea418a408/Patches/susfs_inline_hook_patches.sh"
 
 # Run KernelSU setup script
 cd $KERNEL_DIR
 echo "-- KernelSU: Running setup script..."
-curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_SETUP_BRANCH" &> /dev/null || { echo "-- Fatal: KSU setup script failed to download/run!"; exit 1; }
+curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_COMMIT" &> /dev/null || { echo "-- Fatal: pinned KernelSU setup failed!"; exit 1; }
 
 # Enable KernelSU Configs
 echo "-- KernelSU: Enabling configs..."
@@ -21,7 +20,7 @@ echo "CONFIG_THREAD_INFO_IN_TASK=y" >> $FINAL_DEFCONFIG
 
 # Apply SUSFS patches
 echo "-- KernelSU: Applying SUSFS patch..."
-wget -qO- $SUSFS_PATCH | patch -p1 -s --fuzz=5
+wget -qO- "$SUSFS_PATCH" | patch -p1 -s --fuzz=5
 
 echo "-- KernelSU: Enabling SUSFS configs..."
 echo "CONFIG_KSU_SUSFS=y" >> $FINAL_DEFCONFIG
