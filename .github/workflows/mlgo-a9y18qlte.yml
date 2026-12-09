@@ -1,0 +1,66 @@
+name: AArch64 MLGO Toolchain Experiment
+
+on:
+  push:
+    branches:
+      - a9y18qlte-mlgo-experiment
+    paths:
+      - ".github/workflows/mlgo-a9y18qlte.yml"
+      - "tools/mlgo/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-mlgo-clang:
+    name: Build LLVM 24 with AArch64 MLGO RA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v7
+
+      - name: Install LLVM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git cmake ninja-build zstd curl \
+            zlib1g-dev libzstd-dev libxml2-dev libedit-dev \
+            libncurses-dev libtinfo-dev libffi-dev python3-dev
+
+      - name: Set up Python for TensorFlow AOT
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install TensorFlow AOT compiler
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "tensorflow==2.15.1"
+          python - <<'PY'
+          import os
+          import tensorflow as tf
+          print("TensorFlow:", tf.__version__)
+          print("TensorFlow package:", os.path.dirname(tf.__file__))
+          PY
+          command -v saved_model_cli
+
+      - name: Build MLGO-enabled Clang and run AArch64 RA smoke test
+        run: |
+          chmod +x tools/mlgo/build.sh
+          tools/mlgo/build.sh
+
+      - name: Upload MLGO Clang toolchain and verification output
+        uses: actions/upload-artifact@v7
+        with:
+          name: a9y18qlte-mlgo-clang-llvm24
+          path: |
+            mlgo-clang/
+            ${{ runner.temp }}/perf-neon-mlgo/build/
+            ${{ runner.temp }}/perf-neon-mlgo/ra-probe.c
+            ${{ runner.temp }}/perf-neon-mlgo/ra-probe.o
+            ${{ runner.temp }}/perf-neon-mlgo/ra-probe.disasm
+          if-no-files-found: error
+          retention-days: 14
