@@ -56,11 +56,29 @@ else
 fi
 
 OUTPUT="$TMP_DIR/vmlinux.bolt-preflight"
+BOLT_LOG="$TMP_DIR/bolt-output.log"
 echo "=== BOLT parser + CFG / rewrite smoke test ==="
-"$BOLT_BIN" "$VMLINUX" -o "$OUTPUT" \
+if ! "$BOLT_BIN" "$VMLINUX" -o "$OUTPUT" \
     --reorder-blocks=none \
     --reorder-functions=none \
-    --dyno-stats
+    --dyno-stats > "$BOLT_LOG" 2>&1; then
+    cat "$BOLT_LOG"
+
+    # LLVM BOLT currently rejects this kernel ELF when its dynamic relocation
+    # table contains a relocation targeting .text. Do not weaken the kernel's
+    # linker flags (notably -z notext) just to make this experimental probe pass.
+    if grep -Fq "dynamic relocation found for text section" "$BOLT_LOG"; then
+        echo "BOLT_PREFLIGHT=UNSUPPORTED"
+        echo "Reason: this AArch64 vmlinux contains a dynamic relocation targeting text."
+        echo "The installed BOLT build cannot safely rewrite this ELF layout."
+        echo "No BOLT output was installed, boot-packed, or used to replace vmlinux."
+        exit 0
+    fi
+
+    echo "BOLT PREFLIGHT ERROR: BOLT failed for an unclassified reason." >&2
+    exit 1
+fi
+cat "$BOLT_LOG"
 
 if [[ ! -s "$OUTPUT" ]]; then
     echo "BOLT PREFLIGHT ERROR: BOLT did not produce an output ELF." >&2
