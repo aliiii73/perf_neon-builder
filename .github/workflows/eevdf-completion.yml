@@ -1,0 +1,20 @@
+name: EEVDF Completion Build
+
+on:
+  push:
+    branches:
+      - eevdf-completion-build
+    paths:
+      - ".github/workflows/eevdf-completion.yml"
+      - "devices/a9y18qlte/eevdf-test.conf"
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: eevdf-test
+      build_date: "20261210"
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
