@@ -121,5 +121,9 @@ jobs:
             - BakaSU / KernelSU and JackA1ltman for SUSFS integration sources.
             - vc-teahouse (Baseband Guard), maxsteeel (NoMount), ravindu644 (Droidspaces).
             - Riaru Moda / AnyKernel3 for the flashable installer framework.
-          files: artifacts/**/*.zip
+          files: |
+            artifacts/*.zip
+            artifacts/release-deps.lock
+            artifacts/build-manifest.txt
+            artifacts/build-packages.lock
           overwrite_files: true
