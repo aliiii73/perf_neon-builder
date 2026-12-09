@@ -30,3 +30,8 @@ AArch64 MLGO register-allocation eviction model embedded through TensorFlow AOT.
 The workflow is `.github/workflows/mlgo-a9y18qlte.yml`. It uploads the
 standalone MLGO-enabled compiler and build/smoke-test output as an Actions
 artifact when successful.
+
+## CI configuration notes
+
+- The workflow does not enable `setup-python`'s pip cache because this repository has no `requirements.txt` or `pyproject.toml` dependency manifest for cache-key discovery.
+- CMake receives only `LLVM_RAEVICT_MODEL_PATH`. No inliner model is supplied, so `LLVM_INLINER_MODEL_PATH` is intentionally omitted.
