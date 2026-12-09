@@ -9,6 +9,7 @@ on:
       - 'scripts/patches/a9y18qlte-mglru-test.sh'
       - '.github/workflows/mglru-test.yml'
       - 'build.sh'
+      - '.github/workflows/build-device.yml'
       - 'scripts/patches.sh'
   push:
     branches: [master]
@@ -17,6 +18,7 @@ on:
       - 'scripts/patches/a9y18qlte-mglru-test.sh'
       - '.github/workflows/mglru-test.yml'
       - 'build.sh'
+      - '.github/workflows/build-device.yml'
       - 'scripts/patches.sh'
 
 jobs:
