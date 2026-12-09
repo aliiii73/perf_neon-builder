@@ -75,6 +75,41 @@ jobs:
         run: |
           chmod +x build.sh
           ./build.sh "${{ inputs.device }}" "${{ inputs.os }}"
+      - name: Compare Image.gz-dtb with boot-tested baseline
+        if: ${{ inputs.device == 'a9y18qlte' && inputs.os == 'mglru-test' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BASELINE_ARTIFACT_ID=16270664579
+          BASELINE_OUT="$RUNNER_TEMP/perf-neon-baseline"
+          mkdir -p "$BASELINE_OUT"
+          curl -fLsS --retry 3 \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/aliiii73/perf_neon-builder/actions/artifacts/$BASELINE_ARTIFACT_ID/zip" \
+            -o "$RUNNER_TEMP/baseline-artifact.zip"
+          unzip -q "$RUNNER_TEMP/baseline-artifact.zip" -d "$BASELINE_OUT"
+          BASELINE_ZIP="$(find "$BASELINE_OUT" -type f -name '*.zip' -print -quit)"
+          CURRENT_ZIP="$(find . -maxdepth 1 -type f -name 'neon-mglru-a9y18qlte-sdm660-*.zip' -print -quit)"
+          test -n "$BASELINE_ZIP" && test -n "$CURRENT_ZIP"
+          BASELINE_BYTES="$(unzip -p "$BASELINE_ZIP" Image.gz-dtb | wc -c | tr -d ' ')"
+          CURRENT_BYTES="$(unzip -p "$CURRENT_ZIP" Image.gz-dtb | wc -c | tr -d ' ')"
+          test "$BASELINE_BYTES" -gt 0 && test "$CURRENT_BYTES" -gt 0
+          BASELINE_SHA="$(unzip -p "$BASELINE_ZIP" Image.gz-dtb | sha256sum | awk '{print $1}')"
+          CURRENT_SHA="$(unzip -p "$CURRENT_ZIP" Image.gz-dtb | sha256sum | awk '{print $1}')"
+          DELTA="$(awk -v old="$BASELINE_BYTES" -v new="$CURRENT_BYTES" 'BEGIN { printf "%+.3f%%", ((new-old)/old)*100 }')"
+          {
+            echo
+            echo "Image.gz-dtb size comparison against boot-tested baseline artifact $BASELINE_ARTIFACT_ID:"
+            echo "Baseline bytes: $BASELINE_BYTES"
+            echo "Candidate bytes: $CURRENT_BYTES"
+            echo "Delta: $DELTA"
+            echo "Baseline SHA256: $BASELINE_SHA"
+            echo "Candidate SHA256: $CURRENT_SHA"
+            echo "Binary-identical: $([ "$BASELINE_SHA" = "$CURRENT_SHA" ] && echo yes || echo no)"
+            echo "Performance comparison: requires on-device benchmark; CI does not infer runtime performance."
+          } | tee -a loop-optimization-report.txt
 
       - name: ccache stats
         if: always()
