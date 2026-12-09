@@ -117,7 +117,7 @@ if [ -n "$GITHUB_TOKEN" ]; then
 else
     AUTH_HEADER=()
 fi
-if [[ "$OS" == "perf-neon" ]]; then
+if [[ "$OS" == "perf-neon" || "$OS" == "mglru-test" ]]; then
     TC_URLS="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst"
     TC_SHA256="531083928c8e37f6b31e324dbfd0b5a8323f989b1c57ff2c1368b889b5b1bd30"
 else
