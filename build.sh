@@ -172,7 +172,7 @@ if [[ "$OS" == "mglru-test" || "$OS" == "perf-neon" ]]; then
     : > "$PIPELINE_REPORT"
     {
         echo "Perf Neon compiler pipeline audit"
-        echo "Compiler: $(" $CLANG_ROOT/bin/clang " --version | head -n 1)"
+        echo "Compiler: $("$CLANG_ROOT/bin/clang" --version | head -n 1)"
         echo "Kernel optimization mode: -Os (CONFIG_CC_OPTIMIZE_FOR_SIZE=y; checked after Kconfig resolution)"
         echo "These probes audit pass scheduling; they do not prove every kernel function is transformed."
         echo
