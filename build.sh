@@ -189,19 +189,19 @@ __attribute__((noinline)) int outliner_probe_b(int x)
     return (x * 5) - 11;
 }
 OUTLINER_C_EOF
-    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -mllvm -debug-pass-manager -c "$OUTLINER_SRC" -o /dev/null 2>"$OUTLINER_LOG"; then
+    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -mllvm --debug-pass=Structure -c "$OUTLINER_SRC" -o /dev/null 2>"$OUTLINER_LOG"; then
         echo "-- ERROR: AArch64 Machine Outliner audit compilation failed."
         tail -n 80 "$OUTLINER_LOG" || true
         rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
         exit 1
     fi
-    if ! grep -q "MachineOutlinerPass" "$OUTLINER_LOG"; then
-        echo "-- ERROR: MachineOutlinerPass was not observed in the default AArch64 -O2 codegen pipeline."
+    if ! grep -qiE "Machine.?Outliner" "$OUTLINER_LOG"; then
+        echo "-- ERROR: the Machine Outliner pass was not observed in the default AArch64 -O2 codegen pipeline."
         tail -n 120 "$OUTLINER_LOG" || true
         rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
         exit 1
     fi
-    echo "-- Verified: MachineOutlinerPass runs in the default AArch64 -O2 codegen pipeline."
+    echo "-- Verified: the Machine Outliner pass is scheduled in the default AArch64 -O2 codegen pipeline."
     echo "-- No forced --enable-machine-outliner=always flag is used; target-default behavior is preserved."
     rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
 fi
