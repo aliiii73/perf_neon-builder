@@ -1,16 +1,28 @@
 #!/bin/bash
 
 # Export KernelSU variables
-SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/31004d77d036cb8a6fffb4668d6e7e8ea418a408/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
-KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/ed3c98302882e9e47b03e71586962d9dd4d151ec/kernel/setup.sh"
-KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/31004d77d036cb8a6fffb4668d6e7e8ea418a408/Patches/susfs_inline_hook_patches.sh"
+# Perf Neon supplies immutable revisions. Other device configs retain the
+# builder's previous upstream-branch behavior unless they opt into pinning.
+if [ -n "${KSU_COMMIT:-}" ] && [ -n "${SUSFS_COMMIT:-}" ]; then
+    SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/$SUSFS_COMMIT/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
+    KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/$KSU_COMMIT/kernel/setup.sh"
+    KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/$SUSFS_COMMIT/Patches/susfs_inline_hook_patches.sh"
+    KSU_SETUP_TARGET="$KSU_COMMIT"
+else
+    SUSFS_PATCH="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
+    KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/refs/heads/main/kernel/setup.sh"
+    KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh"
+    KSU_SETUP_TARGET="main"
+fi
 
 # Run KernelSU setup script
 cd $KERNEL_DIR
 echo "-- KernelSU: Running setup script..."
-curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_COMMIT" &> /dev/null || { echo "-- Fatal: pinned KernelSU setup failed!"; exit 1; }
-ACTUAL_KSU_COMMIT="$(git -C KernelSU rev-parse HEAD)"
-[ "$ACTUAL_KSU_COMMIT" = "$KSU_COMMIT" ] || { echo "-- Fatal: KernelSU commit mismatch: $ACTUAL_KSU_COMMIT"; exit 1; }
+curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_SETUP_TARGET" &> /dev/null || { echo "-- Fatal: KernelSU setup failed!"; exit 1; }
+if [ -n "${KSU_COMMIT:-}" ]; then
+    ACTUAL_KSU_COMMIT="$(git -C KernelSU rev-parse HEAD)"
+    [ "$ACTUAL_KSU_COMMIT" = "$KSU_COMMIT" ] || { echo "-- Fatal: KernelSU commit mismatch: $ACTUAL_KSU_COMMIT"; exit 1; }
+fi
 
 # Enable KernelSU Configs
 echo "-- KernelSU: Enabling configs..."
