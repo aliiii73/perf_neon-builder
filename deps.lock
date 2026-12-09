@@ -60,3 +60,16 @@ gh_release=softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
 [build_environment]
 runner=ubuntu-24.04
 note=Hosted runner image and Ubuntu apt repositories are not immutable; build-packages.lock records installed package versions for each run.
+
+[boot_tested_baseline]
+artifact_workflow_run=48277542756
+artifact_id=16270664579
+image=Image.gz-dtb
+image_size_bytes=16209983
+image_sha256=e57ce8d2158f518ef5b398934ead519fd020af647027bcd996512e1209ac1eeb
+feature_ledger=docs/A9Y18QLTE_FEATURE_LEDGER.md
+
+[diagnostic_scope]
+kernel_optimization=CONFIG_CC_OPTIMIZE_FOR_SIZE=y (-Os)
+loop_vectorizer_tus=kernel/sched/core.c,kernel/sched/fair.c,kernel/sched/walt.c,mm/vmscan.c,mm/memory.c,mm/page_alloc.c,mm/swap.c
+note=Compiler diagnostics do not imply runtime performance improvement.
