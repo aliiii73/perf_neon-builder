@@ -128,3 +128,5 @@ jobs:
             build.log
             config.log
             final.config
+            loop-optimization-report.txt
+            loop-vectorization.log
