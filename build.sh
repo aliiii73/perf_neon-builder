@@ -170,6 +170,40 @@ IPSCCP_C_EOF
     fi
     echo "-- Verified: Clang executes IPSCCPPass in its default -O2 pipeline."
     rm -f "$IPSCCP_SRC" "$IPSCCP_LOG"
+
+    echo "-- Auditing the AArch64 Machine Outliner in the default -O2 codegen pipeline..."
+    OUTLINER_SRC="$(mktemp /tmp/perf-neon-outliner-XXXXXX.c)"
+    OUTLINER_LOG="$OUTLINER_SRC.log"
+    cat > "$OUTLINER_SRC" <<'OUTLINER_C_EOF'
+__attribute__((noinline)) int outliner_probe_a(int x)
+{
+    x = (x * 3) + 7;
+    x = (x ^ 0x55) + 19;
+    return (x * 5) - 11;
+}
+
+__attribute__((noinline)) int outliner_probe_b(int x)
+{
+    x = (x * 3) + 7;
+    x = (x ^ 0x55) + 19;
+    return (x * 5) - 11;
+}
+OUTLINER_C_EOF
+    if ! "$CLANG_ROOT/bin/clang" --target=aarch64-linux-gnu -O2 -mllvm -debug-pass-manager -c "$OUTLINER_SRC" -o /dev/null 2>"$OUTLINER_LOG"; then
+        echo "-- ERROR: AArch64 Machine Outliner audit compilation failed."
+        tail -n 80 "$OUTLINER_LOG" || true
+        rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
+        exit 1
+    fi
+    if ! grep -q "MachineOutlinerPass" "$OUTLINER_LOG"; then
+        echo "-- ERROR: MachineOutlinerPass was not observed in the default AArch64 -O2 codegen pipeline."
+        tail -n 120 "$OUTLINER_LOG" || true
+        rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
+        exit 1
+    fi
+    echo "-- Verified: MachineOutlinerPass runs in the default AArch64 -O2 codegen pipeline."
+    echo "-- No forced --enable-machine-outliner=always flag is used; target-default behavior is preserved."
+    rm -f "$OUTLINER_SRC" "$OUTLINER_LOG"
 fi
 
 # Wrap the compiler with ccache when available (CI restores ~/.ccache).
