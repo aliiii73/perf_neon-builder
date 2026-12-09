@@ -68,7 +68,6 @@ cmake -G Ninja \
     -DLLVM_INSTALL_UTILS=ON \
     -DTENSORFLOW_AOT_PATH="$TF_PATH" \
     -DLLVM_RAEVICT_MODEL_PATH="$MODEL_DIR" \
-    -DLLVM_INLINER_MODEL_PATH=none
 
 echo "== Build distribution =="
 cmake --build "$BUILD" --target distribution --parallel 2
