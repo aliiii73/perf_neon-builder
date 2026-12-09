@@ -12,7 +12,7 @@ on:
 
 jobs:
   setup:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       build_date: ${{ steps.ts.outputs.DATE }}
       timestamp: ${{ steps.ts.outputs.TIME }}
@@ -37,12 +37,12 @@ jobs:
 
   release:
     needs: [setup, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - name: Download the A9 build artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: a9y18qlte-perf-neon
           path: ./artifacts
@@ -58,7 +58,7 @@ jobs:
           cat "$INFO_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Create draft release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -94,9 +94,11 @@ jobs:
             Back up the device's original boot image (and DTBO if applicable), flash the ZIP from a compatible custom recovery, then reboot. Keep a known-good stock/custom boot image available so you can restore the previous kernel if the new one does not boot.
 
             ### Source code and licensing
-            - Kernel source: https://github.com/aliiii73/android_kernel_samsung_a9y18qlte/tree/eevdf-backport-4.19
-            - Builder and device patch scripts: https://github.com/aliiii73/perf_neon-builder
+            - Kernel source (pinned): https://github.com/aliiii73/android_kernel_samsung_a9y18qlte/commit/0513c1527449d2affb110b9de3fcefe6f7854c1c
+            - Builder and device patch scripts: https://github.com/aliiii73/perf_neon-builder/tree/${{ github.sha }}
+            - Exact dependency revisions and toolchain checksum are attached as `release-deps.lock` and `build-manifest.txt`.
             - MGLRU backport source: https://gitlab.com/daliboss/fleux/-/commit/392b6788c2c9dd0a4055ce986a9fe4c6f0c7fe95
+            - Compiler: Neutron Clang 06092026 (archive SHA-256 verified before extraction).
             - Kernel tree COPYING identifies Linux kernel licensing as GPL-2.0 WITH Linux-syscall-note. Individual files may have additional SPDX notices; retain all upstream copyright and license notices when redistributing source.
 
             ### Credits
