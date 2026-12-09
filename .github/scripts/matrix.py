@@ -21,8 +21,12 @@ def all_configs():
     for path in sorted(glob.glob("devices/*/*.conf")):
         os_name = os.path.splitext(os.path.basename(path))[0]
         # Test-only configs are built by dedicated CI workflows, never by
-        # the public all-device release matrix.
+        # the public all-device release matrix. Perf Neon for the A9 has its
+        # own single-device release workflow and must not be built twice.
+        device_name = os.path.basename(os.path.dirname(path))
         if os_name.endswith("-test"):
+            continue
+        if device_name == "a9y18qlte" and os_name == "perf-neon":
             continue
         entries.append(
             {
