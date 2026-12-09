@@ -52,7 +52,11 @@ export DEVICE_NAME KBUILD_BUILD_USER KBUILD_BUILD_HOST
 
 # Clone device source code
 echo "-- Cloning kernel repository..."
-if [ "$IS_DEPTH_CLONE" = "true" ]; then
+if [ -n "${KERNEL_COMMIT:-}" ]; then
+    git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$KERNEL_DIR" &> /dev/null || { echo "-- ERROR: failed to clone $KERNEL_REPO"; exit 1; }
+    ACTUAL_KERNEL_COMMIT="$(git -C "$KERNEL_DIR" rev-parse HEAD)"
+    [ "$ACTUAL_KERNEL_COMMIT" = "$KERNEL_COMMIT" ] || { echo "-- ERROR: kernel ref moved: expected $KERNEL_COMMIT, got $ACTUAL_KERNEL_COMMIT"; exit 1; }
+elif [ "$IS_DEPTH_CLONE" = "true" ]; then
     git clone --depth=1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$KERNEL_DIR" &> /dev/null || { echo "-- ERROR: failed to clone $KERNEL_REPO"; exit 1; }
 else
     git clone --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$KERNEL_DIR" &> /dev/null || { echo "-- ERROR: failed to clone $KERNEL_REPO"; exit 1; }
@@ -100,8 +104,13 @@ if [ -n "$GITHUB_TOKEN" ]; then
 else
     AUTH_HEADER=()
 fi
-TC_URLS="$(curl -fsSL --retry 5 --retry-all-errors "${AUTH_HEADER[@]}" https://api.github.com/repos/Neutron-Toolchains/clang-build-catalogue/releases/latest | grep -o '"browser_download_url": *"[^"]*"' | head -n 1 | cut -d '"' -f 4)"
-[ -n "$TC_URLS" ] || { echo "-- ERROR: could not resolve toolchain URL"; exit 1; }
+if [[ "$OS" == "perf-neon" ]]; then
+    TC_URLS="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/06092026/neutron-clang-06092026.tar.zst"
+    TC_SHA256="531083928c8e37f6b31e324dbfd0b5a8323f989b1c57ff2c1368b889b5b1bd30"
+else
+    TC_URLS="$(curl -fsSL --retry 5 --retry-all-errors "${AUTH_HEADER[@]}" https://api.github.com/repos/Neutron-Toolchains/clang-build-catalogue/releases/latest | grep -o '"browser_download_url": *"[^"]*"' | head -n 1 | cut -d '"' -f 4)"
+    [ -n "$TC_URLS" ] || { echo "-- ERROR: could not resolve toolchain URL"; exit 1; }
+fi
 CLANG_ROOT="$PWD/clang"
 mkdir -p "$CLANG_ROOT"
 PATH="$PWD/clang/bin/:$PATH"
@@ -125,6 +134,10 @@ config_step() {
 	}
 }
 curl -fL --retry 5 --retry-all-errors --retry-delay 5 "${AUTH_HEADER[@]}" -o "neutron-clang.tar.zst" "$TC_URLS" || { echo "-- ERROR: failed to download toolchain: $TC_URLS"; exit 1; }
+if [ -n "${TC_SHA256:-}" ]; then
+    echo "$TC_SHA256  neutron-clang.tar.zst" | sha256sum --check --status || { echo "-- ERROR: pinned Clang archive SHA-256 mismatch"; exit 1; }
+    echo "-- Verified pinned Clang archive SHA-256: $TC_SHA256"
+fi
 tar --zstd -C "$CLANG_ROOT" -xf "neutron-clang.tar.zst" || { echo "-- ERROR: failed to extract toolchain"; exit 1; }
 rm -f "neutron-clang.tar.zst"
 
@@ -333,12 +346,33 @@ echo "KSU_CODE=${KSU_CODE:-N/A}" >> release_info.txt
 echo "SUSFS_VER=${SUSFS_VER:-N/A}" >> release_info.txt
 echo "BBG_VER=${BBG_VER:-N/A}" >> release_info.txt
 echo "NOMOUNT_VER=${NOMOUNT_VER:-N/A}" >> release_info.txt
+{
+    echo "builder_commit=${GITHUB_SHA:-unknown}"
+    echo "kernel_commit=$(git -C "$KERNEL_DIR" rev-parse HEAD)"
+    echo "kernel_submodules:"
+    git -C "$KERNEL_DIR" submodule status --recursive || true
+    echo "clang_archive_sha256=${TC_SHA256:-not-pinned-for-this-device}"
+    echo "kernelsu_commit=${KSU_COMMIT:-not-set}"
+    echo "susfs_commit=${SUSFS_COMMIT:-not-set}"
+    echo "baseband_guard_commit=${BBG_COMMIT:-not-set}"
+    echo "nomount_commit=${NOMOUNT_COMMIT:-not-set}"
+    echo "droidspaces_backports_commit=${DROIDSPACES_BACKPORTS_REF:-not-set}"
+    echo "droidspaces_oss_commit=${DROIDSPACES_OSS_REF:-not-set}"
+    echo "anykernel3_commit=${ANYKERNEL3_COMMIT:-not-set}"
+} > build-manifest.txt
+cp "$BUILDER_DIR/deps.lock" release-deps.lock
 
 # AnyKernel3 / UNICA Flasher prep-up
 if [[ "$IS_ANYKERNEL3" == "true" ]]; then
     echo "-- Cloning AnyKernel3 repository..."
     rm -rf AnyKernel3
-    git clone https://github.com/riarumoda/AnyKernel3 AnyKernel3 --depth=1
+    if [ -n "${ANYKERNEL3_COMMIT:-}" ]; then
+        git clone --depth=1 --branch "$ANYKERNEL3_BRANCH" https://github.com/riarumoda/AnyKernel3 AnyKernel3 || { echo "-- ERROR: failed to clone pinned AnyKernel3"; exit 1; }
+        ACTUAL_AK3_COMMIT="$(git -C AnyKernel3 rev-parse HEAD)"
+        [ "$ACTUAL_AK3_COMMIT" = "$ANYKERNEL3_COMMIT" ] || { echo "-- ERROR: AnyKernel3 ref moved: expected $ANYKERNEL3_COMMIT, got $ACTUAL_AK3_COMMIT"; exit 1; }
+    else
+        git clone https://github.com/riarumoda/AnyKernel3 AnyKernel3 --depth=1
+    fi
     echo "-- Copying kernel image and dtb/dtbo to AnyKernel3..."
     cp "$KERNEL_DIR/out/arch/arm64/boot/$IMAGE" AnyKernel3/
     if [ -n "$DTB" ] && [ -f "$KERNEL_DIR/out/arch/arm64/boot/$DTB" ]; then cp "$KERNEL_DIR/out/arch/arm64/boot/$DTB" AnyKernel3/; fi
