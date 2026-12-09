@@ -61,45 +61,102 @@ jobs:
         if: always()
         run: |
           VMLINUX="android_kernel_samsung_a9y18qlte/out/vmlinux"
-          {
-            echo "=== ELF header ==="
-            readelf -h "$VMLINUX" | grep -E 'Class:|Type:|Machine:|Entry point'
-            echo "=== Relevant sections ==="
-            readelf -SW "$VMLINUX" | grep -E '\\.text|\\.rela'
-            echo "=== Mapping-symbol counts ==="
-            readelf -Ws "$VMLINUX" | awk '
-              $8 == "$x" || $8 ~ /^\\$x\\./ { x++ }
-              $8 == "$d" || $8 ~ /^\\$d\\./ { d++ }
-              END { printf "$x=%d $d=%d\\n", x, d }
-            '
-            echo "=== Dynamic relative relocations in executable text ==="
-            readelf -rW "$VMLINUX" | awk '
-              BEGIN { text_start=0; text_end=0 }
-              /\\.text[[:space:]]+PROGBITS/ {
-                for (i=1;i<=NF;i++) if ($i ~ /^[0-9a-fA-F]+$/) {
-                  if (!text_start) text_start=strtonum("0x"$4)
-                }
-              }
-              $3 == "R_AARCH64_RELATIVE" || $3 == "R_AARCH64_IRELATIVE" {
-                addr=strtonum("0x"$1)
-                if (addr >= 0xffffff8000000000) print $0
-              }
-            ' | head -n 120
-            echo "=== BOLT failing relocation neighborhood ==="
-            BAD_ADDR="$(sed -n 's/.*dynamic relocation found for text section at 0x\\([0-9a-fA-F]*\\).*/\\1/p' bolt-preflight.log | head -n1)"
-            if [ -n "$BAD_ADDR" ]; then
-              echo "address=0x$BAD_ADDR"
-              readelf -rW "$VMLINUX" | grep -i "$BAD_ADDR" || true
-              readelf -Ws "$VMLINUX" | awk -v a="$BAD_ADDR" '
-                BEGIN { target=strtonum("0x"a) }
-                $2 ~ /^[0-9a-fA-F]+$/ {
-                  v=strtonum("0x"$2)
-                  if (v <= target && v+strtonum("0x"$3) >= target) print $0
-                }
-              ' | head -n 20
-              llvm-objdump -s -j .text --start-address=$((16#$BAD_ADDR-32)) --stop-address=$((16#$BAD_ADDR+40)) "$VMLINUX" || true
-            fi
-          } 2>&1 | tee vmlinux-reloc-audit.log
+          if [ ! -s "$VMLINUX" ]; then
+            echo "vmlinux unavailable; kernel build did not produce it." | tee vmlinux-reloc-audit.log
+            exit 0
+          fi
+          python3 - "$VMLINUX" <<'PY' | tee vmlinux-reloc-audit.log
+          import re
+          import subprocess
+          import sys
+
+          path = sys.argv[1]
+
+          def output(*args):
+              return subprocess.run(args, check=True, text=True,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT).stdout
+
+          print("=== ELF header ===")
+          header = output("readelf", "-h", path)
+          for line in header.splitlines():
+              if any(key in line for key in ("Class:", "Type:", "Machine:", "Entry point")):
+                  print(line)
+
+          print("=== Relevant sections ===")
+          sections = output("readelf", "-W", "-S", path)
+          text_start = text_size = None
+          for line in sections.splitlines():
+              if re.search(r"\]\s+\.text\s+PROGBITS\s+", line):
+                  print(line)
+                  fields = line.split()
+                  try:
+                      idx = fields.index(".text")
+                      text_start = int(fields[idx + 2], 16)
+                      text_size = int(fields[idx + 4], 16)
+                  except (ValueError, IndexError):
+                      pass
+              if ".rela.dyn" in line:
+                  print(line)
+
+          print("=== Mapping symbols ===")
+          symbols = output("readelf", "-W", "-s", path)
+          markers = []
+          for line in symbols.splitlines():
+              fields = line.split()
+              if len(fields) >= 8 and fields[3] == "NOTYPE" and (
+                  fields[7] in ("$x", "$d") or fields[7].startswith(("$x.", "$d."))
+              ):
+                  markers.append((int(fields[1], 16), fields[7]))
+          print(f"$x markers={sum(name.startswith('$x') for _, name in markers)}")
+          print(f"$d markers={sum(name.startswith('$d') for _, name in markers)}")
+
+          print("=== Dynamic relative relocations targeting .text ===")
+          relocs = output("readelf", "-W", "-r", path)
+          text_relocs = []
+          for line in relocs.splitlines():
+              fields = line.split()
+              if len(fields) >= 3 and fields[2] in ("R_AARCH64_RELATIVE", "R_AARCH64_IRELATIVE"):
+                  try:
+                      address = int(fields[0], 16)
+                  except ValueError:
+                      continue
+                  if text_start is not None and text_size is not None and text_start <= address < text_start + text_size:
+                      text_relocs.append((address, line))
+          print(f"text-relative-relocation count={len(text_relocs)}")
+          for _, line in text_relocs[:120]:
+              print(line)
+
+          print("=== BOLT failing relocation neighborhood ===")
+          try:
+              bolt_log = open("bolt-preflight.log", encoding="utf-8").read()
+          except OSError:
+              bolt_log = ""
+          match = re.search(r"dynamic relocation found for text section at 0x([0-9a-fA-F]+)", bolt_log)
+          if match:
+              address = int(match.group(1), 16)
+              print(f"address=0x{address:x}")
+              for reloc_address, line in text_relocs:
+                  if reloc_address == address:
+                      print("matching relocation:", line)
+              prior = [item for item in markers if item[0] <= address]
+              later = [item for item in markers if item[0] > address]
+              print("nearest prior mapping symbols:", prior[-5:])
+              print("nearest following mapping symbols:", later[:5])
+              funcs = []
+              for line in symbols.splitlines():
+                  fields = line.split()
+                  if len(fields) >= 8 and fields[3] == "FUNC":
+                      try:
+                          begin, size = int(fields[1], 16), int(fields[2], 10)
+                      except ValueError:
+                          continue
+                      if size and begin <= address < begin + size:
+                          funcs.append(line)
+              print("containing function symbols:", funcs[:10])
+              if text_start is not None:
+                  print("text-relative offset=0x%x" % (address - text_start))
+          PY
 
       - name: Upload feasibility logs
         if: always()
