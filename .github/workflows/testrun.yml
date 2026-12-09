@@ -11,7 +11,7 @@ on:
 
 jobs:
   setup:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       build_date: ${{ steps.ts.outputs.DATE }}
       build_type: ${{ steps.ts.outputs.KERNEL_BUILD_TYPE }}
@@ -24,16 +24,17 @@ jobs:
   # Empty targets = every devices/<device>/<os>.conf, otherwise only the
   # selected configs are compiled. No release is created for test runs.
   discover:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.devices.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Collect device configs
         id: devices
         env:
           TARGETS: ${{ inputs.targets }}
+          INCLUDE_A9_PERF_NEON: "true"
         run: echo "matrix=$(python3 .github/scripts/matrix.py)" >> "$GITHUB_OUTPUT"
 
   build:

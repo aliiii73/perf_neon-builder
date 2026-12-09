@@ -1,12 +1,27 @@
 #!/bin/bash
 
 # Export Baseband Guard Variables
-BBG_SETUP_URI="https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh"
+if [ -n "${BBG_COMMIT:-}" ]; then
+    BBG_SETUP_URI="https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/$BBG_COMMIT/setup.sh"
+else
+    BBG_SETUP_URI="https://raw.githubusercontent.com/vc-teahouse/Baseband-guard/main/setup.sh"
+fi
 
 # Setup BBG
-cd $KERNEL_DIR
-echo "-- Baseband Guard: Running setup script..."
-curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$BBG_SETUP_URI" | bash &> /dev/null || { echo "-- Fatal: BBG setup failed!"; exit 1; }
+cd "$KERNEL_DIR"
+if [ -n "${BBG_COMMIT:-}" ]; then
+    echo "-- Baseband Guard: Preparing pinned source..."
+    if [ ! -d "Baseband-guard/.git" ]; then
+        git clone --no-checkout https://github.com/vc-teahouse/Baseband-guard Baseband-guard || { echo "-- Fatal: BBG repository clone failed"; exit 1; }
+    fi
+    echo "-- Baseband Guard: Running pinned setup script..."
+    curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$BBG_SETUP_URI" | bash -s "$BBG_COMMIT" &> /dev/null || { echo "-- Fatal: pinned BBG setup failed!"; exit 1; }
+    ACTUAL_BBG_COMMIT="$(git -C Baseband-guard rev-parse HEAD)"
+    [ "$ACTUAL_BBG_COMMIT" = "$BBG_COMMIT" ] || { echo "-- Fatal: BBG commit mismatch: $ACTUAL_BBG_COMMIT"; exit 1; }
+else
+    echo "-- Baseband Guard: Running upstream setup script..."
+    curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$BBG_SETUP_URI" | bash &> /dev/null || { echo "-- Fatal: BBG setup failed!"; exit 1; }
+fi
 echo "CONFIG_BBG=y" >> "$FINAL_DEFCONFIG"
 sed -i 's|^REPO_LINK :=.*|REPO_LINK := https://github.com/vc-teahouse/Baseband-guard|' Baseband-guard/Makefile
 

@@ -24,7 +24,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       CCACHE_MAXSIZE: 2G
@@ -32,7 +32,7 @@ jobs:
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_SLOPPINESS: file_macro,time_macros,include_file_ctime,include_file_mtime
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Scope caches by kernel tree: configs of the same device can use
       # different trees (a52sxq lineage vs bonemachine), and restoring another
@@ -44,7 +44,7 @@ jobs:
           echo "kernel=${kernel:-${{ inputs.device }}}" >> "$GITHUB_OUTPUT"
 
       - name: Restore ccache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.ccache
           key: ccache/${{ steps.ccache.outputs.kernel }}/${{ inputs.os }}/${{ inputs.device }}/${{ github.run_id }}-${{ github.run_attempt }}
@@ -66,6 +66,19 @@ jobs:
           sudo find /etc/apt/ -type f \( -name "*.list" -o -name "*.sources" \) -exec sed -i 's/azure.archive.ubuntu.com/archive.ubuntu.com/g' {} +
           sudo apt-get update
           sudo apt-get install -y bc build-essential bison flex zip p7zip-full libc6 curl libstdc++6 git wget libssl-dev zstd lld python3 patchutils ccache libc6-dev unzip cpio
+          dpkg-query -W -f='${binary:Package}=${Version}\n' | sort > build-packages.lock
+
+      - name: Validate A9 build scripts
+        if: ${{ inputs.device == 'a9y18qlte' && inputs.os == 'perf-neon' }}
+        run: |
+          bash -n build.sh
+          bash -n scripts/patches/a9y18qlte-perf-neon.sh
+          bash -n scripts/patches/a9y18qlte-mglru-test.sh
+          bash -n scripts/patches/a9y18qlte-eevdf-test.sh
+          bash -n scripts/goodies/kernelsu.sh
+          bash -n scripts/goodies/baseband.sh
+          bash -n scripts/goodies/nomount.sh
+          bash -n scripts/goodies/droidspaces.sh
 
       - name: Build ${{ inputs.device }} (${{ inputs.os }})
         env:
@@ -82,7 +95,7 @@ jobs:
 
       - name: Upload artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.device }}-${{ inputs.os }}
           retention-days: ${{ inputs.artifact_retention_days }}
@@ -93,3 +106,10 @@ jobs:
             build.log
             config.log
             final.config
+            build-manifest.txt
+            release-deps.lock
+            build-packages.lock
+            feature-ledger.txt
+            compiler-pipeline-audit.txt
+            loop-optimization-report.txt
+            loop-vectorization.log

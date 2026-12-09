@@ -12,7 +12,8 @@ sed -i 's/CONFIG_IKHEADERS=y/# CONFIG_IKHEADERS is not set/g' "$FINAL_DEFCONFIG"
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> "$FINAL_DEFCONFIG"
 echo "CONFIG_THINLTO=y" >> "$FINAL_DEFCONFIG"
-echo "CONFIG_MODULE_REL_CRCS=y" >> "$FINAL_DEFCONFIG"
+# CONFIG_MODULE_REL_CRCS is not defined by this 4.19 tree; it did not survive
+# Kconfig resolution in the boot-tested final.config, so do not imply it is enabled.
 echo "CONFIG_SECURITY_SELINUX_DEVELOP=y" >> "$FINAL_DEFCONFIG"
 echo "CONFIG_DM_CRYPT=y" >> "$FINAL_DEFCONFIG"
 echo "CONFIG_DM_DEFAULT_KEY=y" >> "$FINAL_DEFCONFIG"

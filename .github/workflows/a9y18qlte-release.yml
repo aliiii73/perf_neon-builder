@@ -1,0 +1,130 @@
+name: Perf Neon — Galaxy A9 2018 Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'devices/a9y18qlte/perf-neon.conf'
+      - 'scripts/patches/a9y18qlte-perf-neon.sh'
+      - 'scripts/patches/a9y18qlte-mglru-test.sh'
+      - 'scripts/patches/a9y18qlte-eevdf-test.sh'
+      - 'docs/A9Y18QLTE_FEATURE_LEDGER.md'
+      - '.github/workflows/a9y18qlte-release.yml'
+      - '.github/workflows/build-device.yml'
+      - 'scripts/goodies/**'
+      - 'deps.lock'
+      - 'build.sh'
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_date: ${{ steps.ts.outputs.DATE }}
+      timestamp: ${{ steps.ts.outputs.TIME }}
+      fancy_date: ${{ steps.ts.outputs.FANCYDATE }}
+    steps:
+      - id: ts
+        run: |
+          echo "DATE=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
+          echo "TIME=$(date +'%s')" >> "$GITHUB_OUTPUT"
+          echo "FANCYDATE=$(date +'%Y/%m/%d')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: setup
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: perf-neon
+      build_date: ${{ needs.setup.outputs.build_date }}
+      build_type: Release
+      artifact_retention_days: 30
+    secrets: inherit
+
+  release:
+    if: github.event_name != 'pull_request'
+    needs: [setup, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the A9 build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: a9y18qlte-perf-neon
+          path: ./artifacts
+
+      - name: Read build metadata
+        id: info
+        run: |
+          INFO_FILE=$(find ./artifacts -name "release_info.txt" | head -n 1)
+          if [ -z "$INFO_FILE" ]; then
+            echo "Missing release_info.txt"
+            exit 1
+          fi
+          cat "$INFO_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: perf-neon-a9y18qlte-${{ needs.setup.outputs.timestamp }}
+          name: Perf Neon — Galaxy A9 2018 — ${{ needs.setup.outputs.fancy_date }}
+          draft: true
+          prerelease: false
+          body: |
+            ## Perf Neon for Samsung Galaxy A9 2018
+
+            **Target:** Samsung Galaxy A9 2018 (SM-A920F, a9y18qlte)  
+            **Platform:** Qualcomm Snapdragon 660 (SDM660)  
+            **Kernel base:** Linux 4.19.325  
+            **Android compatibility target:** Android 15–17
+
+            ### Included components
+            - EEVDF scheduler backport.
+            - Multi-Gen LRU (MGLRU) memory-management backport, adapted for the SDM660 4.19 tree.
+            - KernelSU integration with SUSFS patches.
+            - Baseband Guard, NoMount, and Droidspaces integrations.
+            - Clang/LLVM LTO and ThinLTO build configuration.
+            - AnyKernel3 flashable package.
+
+            IPSCCP, Machine Outliner, and loop-vectorizer outputs are compiler diagnostics, not guaranteed kernel-wide transformations or performance gains. The last boot-tested Droidspaces 4.19 run applied four optional backports, skipped five already-present features, and reported one optional faccessat2 patch as not applied; xt_qtaguid was absent from this tree. See the attached feature ledger for exact status. No performance uplift is guaranteed.
+
+            ### Build metadata
+            - KernelSU: ${{ steps.info.outputs.KSU_NAME }} (${{ steps.info.outputs.KSU_CODE }})
+            - SUSFS: ${{ steps.info.outputs.SUSFS_VER }}
+            - Baseband Guard: ${{ steps.info.outputs.BBG_VER }}
+            - NoMount: ${{ steps.info.outputs.NOMOUNT_VER }}
+
+            ### Installation
+            Back up the device's original boot image (and DTBO if applicable), flash the ZIP from a compatible custom recovery, then reboot. Keep a known-good stock/custom boot image available so you can restore the previous kernel if the new one does not boot.
+
+            ### Source code and licensing
+            - Kernel source (pinned): https://github.com/aliiii73/android_kernel_samsung_a9y18qlte/commit/0513c1527449d2affb110b9de3fcefe6f7854c1c
+            - Builder and device patch scripts: https://github.com/aliiii73/perf_neon-builder/tree/${{ github.sha }}
+            - Exact dependency revisions and toolchain checksum are attached as `release-deps.lock` and `build-manifest.txt`.
+            - The complete feature/known-gap ledger is attached as `feature-ledger.txt`.
+            - MGLRU backport source: https://gitlab.com/daliboss/fleux/-/commit/392b6788c2c9dd0a4055ce986a9fe4c6f0c7fe95
+            - Compiler: Neutron Clang 06092026 (archive SHA-256 verified before extraction).
+            - Kernel tree COPYING identifies Linux kernel licensing as GPL-2.0 WITH Linux-syscall-note. Individual files may have additional SPDX notices; retain all upstream copyright and license notices when redistributing source.
+
+            ### Credits
+            - Linux kernel contributors and the Samsung Galaxy A9 2018 device/kernel community.
+            - Fleux / daliboss for the Linux 4.19 MGLRU backport.
+            - BakaSU / KernelSU and JackA1ltman for SUSFS integration sources.
+            - vc-teahouse (Baseband Guard), maxsteeel (NoMount), ravindu644 (Droidspaces).
+            - Riaru Moda / AnyKernel3 for the flashable installer framework.
+          files: |
+            artifacts/*.zip
+            artifacts/release-deps.lock
+            artifacts/build-manifest.txt
+            artifacts/build-packages.lock
+            artifacts/final.config
+            artifacts/build.log
+            artifacts/config.log
+            artifacts/feature-ledger.txt
+            artifacts/compiler-pipeline-audit.txt
+            artifacts/loop-optimization-report.txt
+            artifacts/loop-vectorization.log
+          overwrite_files: true

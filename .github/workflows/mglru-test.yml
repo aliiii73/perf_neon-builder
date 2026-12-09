@@ -6,22 +6,36 @@ on:
     branches: [master]
     paths:
       - 'devices/a9y18qlte/mglru-test.conf'
+      - 'devices/a9y18qlte/perf-neon.conf'
       - 'scripts/patches/a9y18qlte-mglru-test.sh'
+      - 'scripts/patches/a9y18qlte-perf-neon.sh'
+      - 'scripts/patches/a9y18qlte-eevdf-test.sh'
+      - 'docs/A9Y18QLTE_FEATURE_LEDGER.md'
+      - 'scripts/goodies/**'
+      - 'deps.lock'
       - '.github/workflows/mglru-test.yml'
+      - '.github/workflows/build-device.yml'
       - 'build.sh'
       - 'scripts/patches.sh'
   push:
     branches: [master]
     paths:
       - 'devices/a9y18qlte/mglru-test.conf'
+      - 'devices/a9y18qlte/perf-neon.conf'
       - 'scripts/patches/a9y18qlte-mglru-test.sh'
+      - 'scripts/patches/a9y18qlte-perf-neon.sh'
+      - 'scripts/patches/a9y18qlte-eevdf-test.sh'
+      - 'docs/A9Y18QLTE_FEATURE_LEDGER.md'
+      - 'scripts/goodies/**'
+      - 'deps.lock'
       - '.github/workflows/mglru-test.yml'
+      - '.github/workflows/build-device.yml'
       - 'build.sh'
       - 'scripts/patches.sh'
 
 jobs:
   setup:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       build_date: ${{ steps.ts.outputs.DATE }}
     steps:
@@ -34,6 +48,20 @@ jobs:
     with:
       device: a9y18qlte
       os: mglru-test
+      build_date: ${{ needs.setup.outputs.build_date }}
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
+
+  # Also build the exact user-release configuration in PR CI. This job only
+  # creates a test artifact; the dedicated release workflow creates drafts
+  # only after the change reaches master.
+  release-config-build:
+    needs: setup
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: perf-neon
       build_date: ${{ needs.setup.outputs.build_date }}
       build_type: Testing
       artifact_retention_days: 7
