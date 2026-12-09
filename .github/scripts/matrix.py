@@ -19,10 +19,15 @@ import sys
 def all_configs():
     entries = []
     for path in sorted(glob.glob("devices/*/*.conf")):
+        os_name = os.path.splitext(os.path.basename(path))[0]
+        # Test-only configs are built by dedicated CI workflows, never by
+        # the public all-device release matrix.
+        if os_name.endswith("-test"):
+            continue
         entries.append(
             {
                 "device": os.path.basename(os.path.dirname(path)),
-                "os": os.path.splitext(os.path.basename(path))[0],
+                "os": os_name,
             }
         )
     return entries
