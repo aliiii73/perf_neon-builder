@@ -9,6 +9,8 @@ KSU_HOOK="https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/
 cd $KERNEL_DIR
 echo "-- KernelSU: Running setup script..."
 curl -LSs --fail --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$KSU_SETUP_URI" | bash -s "$KSU_COMMIT" &> /dev/null || { echo "-- Fatal: pinned KernelSU setup failed!"; exit 1; }
+ACTUAL_KSU_COMMIT="$(git -C KernelSU rev-parse HEAD)"
+[ "$ACTUAL_KSU_COMMIT" = "$KSU_COMMIT" ] || { echo "-- Fatal: KernelSU commit mismatch: $ACTUAL_KSU_COMMIT"; exit 1; }
 
 # Enable KernelSU Configs
 echo "-- KernelSU: Enabling configs..."
