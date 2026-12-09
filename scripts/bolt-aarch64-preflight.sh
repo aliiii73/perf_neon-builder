@@ -58,9 +58,12 @@ fi
 OUTPUT="$TMP_DIR/vmlinux.bolt-preflight"
 BOLT_LOG="$TMP_DIR/bolt-output.log"
 echo "=== BOLT parser + CFG / rewrite smoke test ==="
+echo "Keeping Cortex-A53 erratum 843419 linker veneers intact:"
+echo "  --elim-link-veneers=false (no workaround veneers are dropped or inlined)"
 if ! "$BOLT_BIN" "$VMLINUX" -o "$OUTPUT" \
     --reorder-blocks=none \
     --reorder-functions=none \
+    --elim-link-veneers=false \
     --dyno-stats > "$BOLT_LOG" 2>&1; then
     cat "$BOLT_LOG"
 
