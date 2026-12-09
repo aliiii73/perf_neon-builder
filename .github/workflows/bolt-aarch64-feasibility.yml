@@ -56,6 +56,51 @@ jobs:
           chmod +x build.sh
           ./build.sh a9y18qlte mglru-test
 
+
+      - name: Audit AArch64 text relocations and mapping symbols
+        if: always()
+        run: |
+          VMLINUX="android_kernel_samsung_a9y18qlte/out/vmlinux"
+          {
+            echo "=== ELF header ==="
+            readelf -h "$VMLINUX" | grep -E 'Class:|Type:|Machine:|Entry point'
+            echo "=== Relevant sections ==="
+            readelf -SW "$VMLINUX" | grep -E '\\.text|\\.rela'
+            echo "=== Mapping-symbol counts ==="
+            readelf -Ws "$VMLINUX" | awk '
+              $8 == "$x" || $8 ~ /^\\$x\\./ { x++ }
+              $8 == "$d" || $8 ~ /^\\$d\\./ { d++ }
+              END { printf "$x=%d $d=%d\\n", x, d }
+            '
+            echo "=== Dynamic relative relocations in executable text ==="
+            readelf -rW "$VMLINUX" | awk '
+              BEGIN { text_start=0; text_end=0 }
+              /\\.text[[:space:]]+PROGBITS/ {
+                for (i=1;i<=NF;i++) if ($i ~ /^[0-9a-fA-F]+$/) {
+                  if (!text_start) text_start=strtonum("0x"$4)
+                }
+              }
+              $3 == "R_AARCH64_RELATIVE" || $3 == "R_AARCH64_IRELATIVE" {
+                addr=strtonum("0x"$1)
+                if (addr >= 0xffffff8000000000) print $0
+              }
+            ' | head -n 120
+            echo "=== BOLT failing relocation neighborhood ==="
+            BAD_ADDR="$(sed -n 's/.*dynamic relocation found for text section at 0x\\([0-9a-fA-F]*\\).*/\\1/p' bolt-preflight.log | head -n1)"
+            if [ -n "$BAD_ADDR" ]; then
+              echo "address=0x$BAD_ADDR"
+              readelf -rW "$VMLINUX" | grep -i "$BAD_ADDR" || true
+              readelf -Ws "$VMLINUX" | awk -v a="$BAD_ADDR" '
+                BEGIN { target=strtonum("0x"a) }
+                $2 ~ /^[0-9a-fA-F]+$/ {
+                  v=strtonum("0x"$2)
+                  if (v <= target && v+strtonum("0x"$3) >= target) print $0
+                }
+              ' | head -n 20
+              llvm-objdump -s -j .text --start-address=$((16#$BAD_ADDR-32)) --stop-address=$((16#$BAD_ADDR+40)) "$VMLINUX" || true
+            fi
+          } 2>&1 | tee vmlinux-reloc-audit.log
+
       - name: Upload feasibility logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -69,4 +114,6 @@ jobs:
             final.config
             release_info.txt
             bolt-preflight.log
+            vmlinux-reloc-audit.log
+            android_kernel_samsung_a9y18qlte/out/vmlinux
             neon-mglru-a9y18qlte-sdm660-${{ github.run_id }}.zip
