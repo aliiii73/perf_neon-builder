@@ -8,6 +8,19 @@ on:
       - 'devices/a9y18qlte/perf-neon.conf'
       - 'scripts/patches/a9y18qlte-perf-neon.sh'
       - '.github/workflows/a9y18qlte-release.yml'
+      - '.github/workflows/build-device.yml'
+      - 'scripts/goodies/**'
+      - 'deps.lock'
+      - 'build.sh'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'devices/a9y18qlte/perf-neon.conf'
+      - 'scripts/patches/a9y18qlte-perf-neon.sh'
+      - '.github/workflows/a9y18qlte-release.yml'
+      - '.github/workflows/build-device.yml'
+      - 'scripts/goodies/**'
+      - 'deps.lock'
       - 'build.sh'
 
 jobs:
@@ -36,6 +49,7 @@ jobs:
     secrets: inherit
 
   release:
+    if: github.event_name != 'pull_request'
     needs: [setup, build]
     runs-on: ubuntu-24.04
     permissions:
