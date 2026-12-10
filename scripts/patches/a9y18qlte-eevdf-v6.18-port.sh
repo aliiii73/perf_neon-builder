@@ -367,3 +367,6 @@ set_config "$FINAL_DEFCONFIG" CONFIG_LRU_GEN=y CONFIG_LRU_GEN_ENABLED=y || exit 
 set_config "$FINAL_DEFCONFIG" "# CONFIG_LRU_GEN_STATS is not set" || exit $?
 
 echo "Fleux MGLRU source backport merged into SDM660 tree; EEVDF baseline preserved."
+
+# Expose scheduler debugfs interfaces for runtime EEVDF verification.
+set_config "$FINAL_DEFCONFIG" CONFIG_DEBUG_FS=y || exit $?
