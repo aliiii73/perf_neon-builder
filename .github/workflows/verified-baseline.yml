@@ -1,0 +1,22 @@
+name: Perf Neon Verified Recovery Baseline
+
+on:
+  push:
+    branches:
+      - eevdf-completion-build
+    paths:
+      - "devices/a9y18qlte/verified-baseline.conf"
+      - "scripts/patches/a9y18qlte-verified-baseline.sh"
+      - ".github/workflows/verified-baseline.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: verified-baseline
+      build_date: "20261210"
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
