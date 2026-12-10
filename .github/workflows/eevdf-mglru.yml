@@ -1,18 +1,21 @@
-name: EEVDF Recovery Baseline Build
+name: EEVDF No-Delayed-Dequeue + MGLRU Integration Build
 
 on:
   push:
     branches:
       - eevdf-completion-build
     paths:
+      - "devices/a9y18qlte/eevdf-mglru-test.conf"
+      - "scripts/patches/a9y18qlte-eevdf-mglru-test.sh"
       - ".github/workflows/eevdf-mglru.yml"
+  workflow_dispatch:
 
 jobs:
   build:
     uses: ./.github/workflows/build-device.yml
     with:
       device: a9y18qlte
-      os: eevdf-test
+      os: eevdf-mglru-test
       build_date: "20261210"
       build_type: Testing
       artifact_retention_days: 7
