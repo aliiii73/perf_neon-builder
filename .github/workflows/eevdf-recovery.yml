@@ -1,0 +1,19 @@
+name: EEVDF Recovery Baseline Build
+
+on:
+  push:
+    branches:
+      - eevdf-completion-build
+    paths:
+      - ".github/workflows/eevdf-recovery.yml"
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: eevdf-test
+      build_date: "20261210"
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
