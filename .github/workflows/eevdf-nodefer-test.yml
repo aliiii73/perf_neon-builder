@@ -1,0 +1,22 @@
+name: EEVDF No-Delayed-Dequeue Diagnostic
+
+on:
+  push:
+    branches:
+      - eevdf-completion-build
+    paths:
+      - "devices/a9y18qlte/eevdf-nodefer-test.conf"
+      - "scripts/patches/a9y18qlte-eevdf-nodefer-test.sh"
+      - ".github/workflows/eevdf-nodefer-test.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: eevdf-nodefer-test
+      build_date: "20261210"
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
