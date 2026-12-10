@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # Apply the Fleux Linux 4.19.325 MGLRU backport on top of the EEVDF completion branch.
-source scripts/patches/a9y18qlte-eevdf-test.sh || {
+source scripts/patches/a9y18qlte-eevdf-nodefer-test.sh || {
     echo "Fatal: EEVDF baseline setup failed"
     exit 1
 }
