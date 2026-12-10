@@ -1,0 +1,22 @@
+name: A9 EEVDF Linux 6.18 Backport Candidate Build
+
+on:
+  push:
+    branches:
+      - eevdf-completion-build
+    paths:
+      - "devices/a9y18qlte/eevdf-v6.18-port.conf"
+      - "scripts/patches/a9y18qlte-eevdf-v6.18-port.sh"
+      - ".github/workflows/eevdf-v6.18-port.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-device.yml
+    with:
+      device: a9y18qlte
+      os: eevdf-v6.18-port
+      build_date: "20261211"
+      build_type: Testing
+      artifact_retention_days: 7
+    secrets: inherit
