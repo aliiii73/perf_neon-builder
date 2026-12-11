@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - eevdf-completion-build
+      - osm-bin-diagnostic-build
     paths:
       - "devices/a9y18qlte/eevdf-v6.18-port.conf"
       - "scripts/patches/a9y18qlte-eevdf-v6.18-port.sh"
