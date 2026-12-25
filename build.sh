@@ -315,7 +315,7 @@ echo "-- Compiling the kernel..."
 set -o pipefail
 # MAKE_TARGETS (device conf) limits the build, e.g. "Image" for GKI trees whose
 # modules come from the ROM; empty builds the default targets.
-make -j$(nproc --all) O=out "${MAKE_ARGS[@]}" $MAKE_TARGETS 2>&1 | tee build.log
+make -j$(nproc --all) O=out "${MAKE_ARGS[@]}" ${MAKE_TARGETS:-} 2>&1 | tee build.log
 BUILD_STATUS=$?
 set +o pipefail
 if [ "$BUILD_STATUS" -ne 0 ]; then
