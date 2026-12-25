@@ -92,6 +92,15 @@ KERNEL_VERSION=$(awk -F'[[:space:]]*=[[:space:]]*' '/^VERSION/{v=$2} /^PATCHLEVE
 export KERNEL_VERSION
 cd ..
 
+# Trees with their own build (toolchain, vendor modules, boot images) run a
+# separate flow instead of the generic one below (TREE_BUILD in the device conf).
+if [ -n "${TREE_BUILD:-}" ]; then
+    TREE_BUILD_PATH="$BUILDER_DIR/$TREE_BUILD"
+    [ -f "$TREE_BUILD_PATH" ] || { echo "-- ERROR: TREE_BUILD=$TREE_BUILD not found"; exit 1; }
+    source "$TREE_BUILD_PATH"
+    exit $?
+fi
+
 # Set up clang compiler
 cd $KERNEL_DIR
 echo "-- Setting up compiler..."
@@ -272,7 +281,7 @@ cd ..
 
 # Load device specific patches
 echo "-- Loading device specific patches..."
-source "$BUILDER_DIR/scripts/patches.sh" || { echo "-- ERROR: device patch stage failed; aborting build."; exit 1; }
+source "$BUILDER_DIR/patches/patches.sh" || { echo "-- ERROR: device patch stage failed; aborting build."; exit 1; }
 
 # Device patch scripts may cd into KERNEL_DIR while being sourced.
 # Restore the builder root before loading builder-relative goodies.
@@ -304,7 +313,9 @@ if [[ "$OS" == "mglru-test" || "$OS" == "eevdf-mglru-test" ]]; then
 fi
 echo "-- Compiling the kernel..."
 set -o pipefail
-make -j$(nproc --all) O=out "${MAKE_ARGS[@]}" 2>&1 | tee build.log
+# MAKE_TARGETS (device conf) limits the build, e.g. "Image" for GKI trees whose
+# modules come from the ROM; empty builds the default targets.
+make -j$(nproc --all) O=out "${MAKE_ARGS[@]}" $MAKE_TARGETS 2>&1 | tee build.log
 BUILD_STATUS=$?
 set +o pipefail
 if [ "$BUILD_STATUS" -ne 0 ]; then

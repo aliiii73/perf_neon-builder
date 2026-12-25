@@ -43,10 +43,12 @@ This kernel follows weekly builds of LineageOS, you will get a new kernel build 
 | Mi-Thorium (SDM439) | ✅ w/ SUSFS | ✅ | ✅ | ✅ |
 | SouthWest-NG (SDM660) | ✅ w/ SUSFS | ✅ | ✅ | ✅ |
 | LineageOS (SDM660) | ✅ w/ SUSFS | ✅ | ✅ | ✅ |
-| MIUI (SM6150) | ✅ w/ SUSFS | ✅ | ✅ | 🟡 |
 | LineageOS (SM7325) | ✅ w/ SUSFS | ✅ | ✅ | ❌ |
 | LineageOS (SM8150) | ✅ w/ SUSFS | ✅ | ✅ | ✅ |
 | BoneMachine (SM7325) | ✅ w/ SUSFS | ✅ | ✅ | ❌ |
+| LineageOS 6.12 GKI (SM7325) | ✅ w/ SUSFS | ✅ | ✅ | ❌ |
+| ColorOS 6.12 GKI (SM7325) | ✅ w/ SUSFS | ✅ | ✅ | ❌ |
+| RiaruKernel (SM6150) | ✅ w/ SUSFS | ✅ | ✅ | *️⃣ |
    
 **File Namings**   
 `neon-<OS/KernelName>-<DeviceName>-<Platform>-<BuildDate>.zip`   
@@ -58,7 +60,8 @@ This kernel follows weekly builds of LineageOS, you will get a new kernel build 
 
 **Notes**
 - During the usage of Droidspaces with systemd-based distros, mask the `NetworkManager` and `wpa_supplicant` systemd services to avoid overriding whos owning the wifi device, a.k.a NetworkManager will take control of the wifi device and android will not be able to connect to wifi until you masked the systemd services.   
-- CrDroid (SM6150), LineageOS (SM6125), and MIUI (SM6150) Droidspaces support have been marked "Yellow" because of the new Resources Limiter features of Droidspaces 7.0.0, and this feature is incompatible with said kernels because said kernels have Qualcomm WALT feature enabled by default, and CFS_BANDWIDTH is NOT compatible with Qualcomm WALT enabled.   
+- CrDroid (SM6150) and LineageOS (SM6125) Droidspaces support have been marked 🟡 because of the new Resources Limiter features of Droidspaces 7.0.0, and this feature is incompatible with said kernels because said kernels have Qualcomm WALT feature enabled by default, and CFS_BANDWIDTH is NOT compatible with Qualcomm WALT enabled.   
+- RiaruKernel (SM6150) (MIUI and ColorOS) has Droidspaces support marked *️⃣ because it is already built into the kernel source.   
 
 # Compatibility
 **Supported device list**   
@@ -73,10 +76,12 @@ This kernel follows weekly builds of LineageOS, you will get a new kernel build 
 | Mi-Thorium (SDM439) | Redmi 7A (pine), Redmi 8 (olive), Redmi 8A (olivelite), Redmi 8A Dual (olivewood) | Android 11 ~ Android 17 |
 | SouthWest-NG (SDM660) | Xiaomi Mi Pad 4/4+ (clover), Redmi Note 7/7S (lavender) | Android 11 ~ Android 17 |
 | LineageOS (SDM660) | Samsung Galaxy A9 (2018) (a9y18qlte) | Android 15 ~ Android 17 |
-| MIUI (SM6150) | Redmi Note 10 Pro/Pro Max (sweet) | Android 11 ~ Android 17 |
 | LineageOS (SM7325) | Samsung Galaxy A52s 5G (a52sxq), Samsung Galaxy A73 (a73xq), Samsung Galaxy M52 (m52xq) | Android 13 ~ Android 17 |
 | LineageOS (SM8150) | OnePlus 7 Pro (guacamole), OnePlus 7 (guacamoleb), OnePlus 7T Pro (hotdog), OnePlus 7T (hotdogb) | Android 13 ~ Android 17 |
 | BoneMachine (SM7325) | Samsung Galaxy A52s 5G (a52sxq) | Android 13 ~ Android 17 |
+| LineageOS 6.12 GKI (SM7325) | Samsung Galaxy A52s 5G (a52sxq), Samsung Galaxy M52 (m52xq) | Android 16 ~ Android 17 |
+| ColorOS 6.12 GKI (SM7325) | Samsung Galaxy A52s 5G (a52sxq) | Android 16 ~ Android 17 |
+| RiaruKernel (SM6150) | Redmi Note 10 Pro/Pro Max (sweet) | Android 11 ~ Android 17 |
 
 **Notes**   
 - Looking for davinci? I moved davinci support from here to [Nebula Kernel Builder](https://github.com/Drsexo/davinci_kernel) instead.
@@ -85,13 +90,10 @@ This kernel follows weekly builds of LineageOS, you will get a new kernel build 
 - LineageOS (SM6150) & CrDroid (SM6150) can also be used on RANDOMSCAPE/MINKAN ROM Builds.   
 - LineageOS (SM6125) & LineageOS (SM7325) kernel might run on PixelOS for the respective device.
 - Mi-Thorium and SouthWest-NG kernels doesn't have any OS constraints.   
+- LineageOS 6.12 GKI (SM7325) is built from the taoyao-based 6.12 tree (`linux-6.12`, `a52sxq_defconfig` or `m52xq_defconfig`) and flashed with the 5.4 UNICA flasher, which writes `boot`, `vendor_boot` and `dtbo`: in recovery it repacks the `boot` and `vendor_boot` already on the phone with the new kernel, the device dtb and the first-stage modules, since a 6.12 kernel cannot boot on the 5.4 `vendor_boot`. The ROM keeps its own ramdisks and boot header, so the same zip works on Android 16 and Android 17 ROMs. The flasher makes no backup: to go back to 5.4, flash the ROM's own `boot`, `vendor_boot` and `dtbo`, then a 5.4 kernel zip. One `neon-lineage612-…` zip covers ext4/f2fs and EROFS ROMs: the flasher reads the filesystem magic of vendor, product and odm and adds erofs entries to the first-stage fstab for the ones that are erofs (or that recovery has not mapped, after the ext4 entry so ext4 ROMs still boot). ColorOS ports get `neon-coloros612-…`, built from the `linux-6.12-coloros` branch (ColorOS FOD/AOD and touchpanel gesture interfaces).
 - Legacy label on SouthWest-NG is used to boot A16 and older OS with kernel 4.19 inside of it, without dynamic partition. Main is used to boot Android 17 and newer whether it's partition being dynamic or not.
 - Don't forget to flash appender after flashing the kernel if you're using bootloader bypass exploit on MSM8937 devices.
-- On MIUI (SM6150), BPF Spoofed Build can be used to boots up HyperOS2 Android 15 and up, meanwhile for Stock ROMs & Ported MIUI 14/HyperOS 1 Android 13/14 you can use the Non-BPF Spoofed Build.
 - Your device aren't yet supported? Go to the telegram channel to request your device for support.   
-
-**Warning! ⚠️**
-- Currently MIUI kernel for Redmi Note 10 Pro is in RC (Release Candidate) stage. Currently it targets and tested on Android 13 MIUI 14/HyperOS 1, Android 14 HyperOS 1/2, Android 15 HyperOS 2/3 and Android 16 HyperOS 3. If you want to, become a tester by joining the group support and send log captured by this KernelSU module called [Log Catcher](https://github.com/Howard20181/Log-Catcher).    
 
 # Installation
 **On Recovery**   
@@ -122,6 +124,7 @@ You can install different KernelSU Manager with BakaSU kernel drivers. This is c
 - [JackA1ltMan](https://github.com/JackA1ltman) for BakaSU hook scripts & SUSFS patches.   
 - [TheSillyOk](https://github.com/TheSillyOk) for LTO fixup for 4.14 devices.   
 - [null07089](https://github.com/null07089) for SELinux Hide fixup script.
+- [3515615107](https://github.com/3515615107) for the Lineage Hide patchers.
 - YUPIK, [utkusthr/Frax3r](https://github.com/utkustnr), [Salvo from UN1CA](https://github.com/salvogiangri/UN1CA) for the generic flasher.
 
 **Projects**   
@@ -135,3 +138,5 @@ You can install different KernelSU Manager with BakaSU kernel drivers. This is c
 - [crdroidandroid](https://github.com/crdroidandroid) for kernel sources.   
 - [pix106](https://github.com/pix106) for kernel sources.   
 - [bone-machine](https://github.com/bone-machine) for kernel sources.   
+- [isaiahscape](https://github.com/isaiahscape) for the SM7325 6.12 kernel sources.   
+- [simonpunk](https://gitlab.com/simonpunk/susfs4ksu) for GKI SUSFS patches.   

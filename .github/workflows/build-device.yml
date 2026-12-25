@@ -44,7 +44,8 @@ jobs:
           echo "kernel=${kernel:-${{ inputs.device }}}" >> "$GITHUB_OUTPUT"
 
       - name: Restore ccache
-        uses: actions/cache@v6
+        id: ccache-restore
+        uses: actions/cache/restore@v6
         with:
           path: ~/.ccache
           key: ccache/${{ steps.ccache.outputs.kernel }}/${{ inputs.os }}/${{ inputs.device }}/${{ github.run_id }}-${{ github.run_attempt }}
@@ -52,6 +53,20 @@ jobs:
             ccache/${{ steps.ccache.outputs.kernel }}/${{ inputs.os }}/${{ inputs.device }}/
             ccache/${{ steps.ccache.outputs.kernel }}/${{ inputs.os }}/
             ccache/${{ steps.ccache.outputs.kernel }}/
+
+      # Trees with their own build (TREE_BUILD): keep their pinned toolchain in cache.
+      - name: Resolve tree toolchain
+        id: treetc
+        run: |
+          if grep -q '^TREE_BUILD=' "devices/${{ inputs.device }}/${{ inputs.os }}.conf"; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Restore tree toolchain
+        id: treetc-restore
+        if: steps.treetc.outputs.enabled == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain
+          key: tree-toolchain/${{ hashFiles('scripts/gki/toolchain.env') }}
 
       - name: Free up disk space
         run: |
@@ -65,7 +80,15 @@ jobs:
           if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -i 's/azure.archive.ubuntu.com/archive.ubuntu.com/g' /etc/apt/apt-mirrors.txt; fi
           sudo find /etc/apt/ -type f \( -name "*.list" -o -name "*.sources" \) -exec sed -i 's/azure.archive.ubuntu.com/archive.ubuntu.com/g' {} +
           sudo apt-get update
-          sudo apt-get install -y bc build-essential bison flex zip p7zip-full libc6 curl libstdc++6 git wget libssl-dev zstd lld python3 patchutils ccache libc6-dev unzip cpio
+          sudo apt-get install -y bc build-essential bison flex zip p7zip-full libc6 curl libstdc++6 git wget libssl-dev zstd lld python3 patchutils ccache libc6-dev unzip cpio pahole
+          # GKI trees need libdw/libelf for gendwarfksyms and dwarves for BTF.
+          if grep -qx 'IS_GKI="true"' "devices/${{ inputs.device }}/${{ inputs.os }}.conf"; then
+            sudo apt-get install -y libdw-dev libelf-dev dwarves
+          fi
+          # Custom TREE_BUILD flows also use device-tree and boot-image tools.
+          if grep -q '^TREE_BUILD=' "devices/${{ inputs.device }}/${{ inputs.os }}.conf"; then
+            sudo apt-get install -y device-tree-compiler python3-libfdt libfdt-dev lz4 kmod rsync cpp libclang-dev zstd
+          fi
 
       - name: Build ${{ inputs.device }} (${{ inputs.os }})
         env:
@@ -114,6 +137,21 @@ jobs:
       - name: ccache stats
         if: always()
         run: ccache -s -v || true
+
+      # Preserve ccache even if packaging or a later step fails.
+      - name: Save ccache
+        if: always() && steps.ccache-restore.outputs.cache-primary-key != ''
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.ccache
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
+      - name: Save tree toolchain
+        if: always() && steps.treetc.outputs.enabled == 'true' && steps.treetc-restore.outputs.cache-hit != 'true' && hashFiles('toolchain/.complete') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: toolchain
+          key: ${{ steps.treetc-restore.outputs.cache-primary-key }}
 
       - name: Upload artifacts
         if: always()
