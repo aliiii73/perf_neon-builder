@@ -5,6 +5,7 @@ on:
     branches:
       - eevdf-completion-build
       - osm-bin-diagnostic-build
+      - sync-kernel-source-2026-12-25
     paths:
       - "devices/a9y18qlte/eevdf-v6.18-port.conf"
       - "scripts/patches/a9y18qlte-eevdf-v6.18-port.sh"
