@@ -2,7 +2,7 @@
 
 # KernelSU
 if [ "$KERNELSU" = true ]; then
-  if [ "$IS_GKI" = true ]; then
+  if [ "${IS_GKI:-false}" = true ]; then
     source scripts/goodies/kernelsu-gki.sh
   else
     chmod +x scripts/goodies/kernelsu.sh
