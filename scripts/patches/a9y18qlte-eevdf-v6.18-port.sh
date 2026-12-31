@@ -377,7 +377,7 @@ echo "Fleux MGLRU source backport merged into SDM660 tree; EEVDF baseline preser
 #   into the speedbin1 table (this device reports a 2208 MHz big-cluster cap).
 #   Corner 7 voltage window stock.
 # cpufreq table and CPR corner-frequencies are updated to match.
-echo "-- Applying SDM660 CPU overclock (little 1996.8 MHz, big 2457.6 MHz, stock voltage, CPU thermal on, GPU 750 MHz)..."
+echo "-- Applying SDM660 CPU overclock (little 1996.8 MHz, big 2457.6 MHz, stock voltage, CPU thermal on)..."
 python3 - <<'PY'
 from pathlib import Path
 
@@ -444,51 +444,5 @@ if changed != 1:
 Path(reg).write_text("".join(lines))
 print("OC patch: regulator corner-frequencies updated (pwrcl x4, perfcl bin1 x1)")
 PY
-echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz, GPU 750 MHz."
+echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
 
-# GPU unlock: this device's Adreno 512 speed bin (pwrlevels-3, speed-bin 135)
-# tops out at 647 MHz. Prepend the vendor TURBO levels from pwrlevels-0
-# (750 and 700 MHz, turbo voltage corner already defined in gfxfreq-corner)
-# and renumber the existing levels. Initial pwrlevel shifts by the same +2
-# so the boot level stays at 266 MHz.
-python3 - <<'PY'
-from pathlib import Path
-import re
-path = Path("arch/arm64/boot/dts/vendor/qcom/sdm660-gpu.dtsi")
-src = path.read_text()
-start = src.index("qcom,gpu-pwrlevels-3 {")
-end = src.index("qcom,gpu-pwrlevels-4 {", start)
-block = src[start:end]
-assert "qcom,speed-bin = <135>;" in block
-assert block.count("qcom,gpu-freq = <647000000>;") == 1
-assert "750000000" not in block
-# Renumber existing levels +2 (from highest down to avoid collisions).
-for n in range(6, -1, -1):
-    block = block.replace(f"qcom,gpu-pwrlevel@{n} {{", f"qcom,gpu-pwrlevel@{n+2} {{")
-    block = block.replace(f"reg = <{n}>;", f"reg = <{n+2}>;")
-block = block.replace("qcom,initial-pwrlevel = <4>;", "qcom,initial-pwrlevel = <6>;")
-turbo = """\t\t\t\t/* TURBO (unlocked from speed-bin 0 table) */
-\t\t\t\tqcom,gpu-pwrlevel@0 {
-\t\t\t\t\treg = <0>;
-\t\t\t\t\tqcom,gpu-freq = <750000000>;
-\t\t\t\t\tqcom,bus-freq = <13>;
-\t\t\t\t\tqcom,bus-min = <12>;
-\t\t\t\t\tqcom,bus-max = <13>;
-\t\t\t\t};
-
-\t\t\t\t/* TURBO (unlocked from speed-bin 0 table) */
-\t\t\t\tqcom,gpu-pwrlevel@1 {
-\t\t\t\t\treg = <1>;
-\t\t\t\t\tqcom,gpu-freq = <700000000>;
-\t\t\t\t\tqcom,bus-freq = <11>;
-\t\t\t\t\tqcom,bus-min = <11>;
-\t\t\t\t\tqcom,bus-max = <13>;
-\t\t\t\t};
-
-"""
-anchor = "\t\t\t\t/* NOM_L1 */"
-assert block.count(anchor) == 1
-block = block.replace(anchor, turbo + anchor)
-path.write_text(src[:start] + block + src[end:])
-print("OC patch: GPU pwrlevels-3 unlocked to 750 MHz (700 MHz step added)")
-PY
