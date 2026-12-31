@@ -370,14 +370,14 @@ echo "Fleux MGLRU source backport merged into SDM660 tree; EEVDF baseline preser
 
 
 # --- SDM660 CPU overclock (a9y18qlte) ---
-# Little cluster: 1843.2 -> 1996.8 MHz (L_VAL 96 -> 104; freq = 19.2 MHz * L_VAL).
-#   The 1996.8 row is synthesized from the vendor OSM LUT pattern; no vendor
-#   speedbin ships it. Corner 8 voltage window raised (see below).
+# Little cluster: 1843.2 -> 2112 MHz (L_VAL 96 -> 110; freq = 19.2 MHz * L_VAL).
+#   The 2112 row is synthesized from the vendor OSM LUT pattern; no vendor
+#   speedbin ships it. Corner 8 voltage window stock.
 # Big cluster: 2208 -> 2457.6 MHz by copying the vendor speedbin0 top row
 #   into the speedbin1 table (this device reports a 2208 MHz big-cluster cap).
-#   Corner 7 voltage window raised (see below).
+#   Corner 7 voltage window stock.
 # cpufreq table and CPR corner-frequencies are updated to match.
-echo "-- Applying SDM660 CPU overclock (little 1996.8 MHz, big 2457.6 MHz, raised voltage, no CPU thermal throttling)..."
+echo "-- Applying SDM660 CPU overclock (little 2112 MHz, big 2457.6 MHz, stock voltage, CPU thermal on)..."
 python3 - <<'PY'
 from pathlib import Path
 
@@ -394,17 +394,17 @@ dtsi = "arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi"
 # Little cluster top row in pwrcl speedbin0/1/4 tables (identical rows).
 replace_exact(dtsi,
     "<  1843200000 0x04040060 0x094c004c 0x3 8 >",
-    "<  1996800000 0x04040068 0x09530053 0x3 8 >", 3)
+    "<  2112000000 0x0404006e 0x09570057 0x3 8 >", 3)
 # Big cluster: speedbin1 top row -> vendor speedbin0 top row.
 replace_exact(dtsi,
     "<  2208000000 0x04040073 0x0b5c005c 0x3 7 >",
     "<  2457600000 0x04040080 0x0c660066 0x3 7 >", 1)
 # cpufreq table for the little cluster.
-replace_exact(dtsi, "< 1843200 >;", "< 1996800 >;", 1)
+replace_exact(dtsi, "< 1843200 >;", "< 2112000 >;", 1)
 
 reg = "arch/arm64/boot/dts/vendor/qcom/sdm660-regulator.dtsi"
 lines = Path(reg).read_text().splitlines(True)
-# pwrcl corner-frequencies block: raise corner-8 frequency to 1996.8 MHz.
+# pwrcl corner-frequencies block: raise corner-8 frequency to 2112 MHz.
 for i, line in enumerate(lines):
     if "apc0_pwrcl_vreg:" in line:
         start = i
@@ -416,7 +416,7 @@ for i in range(start, len(lines)):
     if "qcom,allow-voltage-interpolation" in lines[i]:
         break
     if "1843200000" in lines[i]:
-        lines[i] = lines[i].replace("1843200000", "1996800000")
+        lines[i] = lines[i].replace("1843200000", "2112000000")
         changed += 1
 if changed != 4:
     raise SystemExit(f"OC patch: expected 4 pwrcl corner-frequency updates, did {changed}")
@@ -441,62 +441,7 @@ for i in range(start, len(lines)):
         break
 if changed != 1:
     raise SystemExit(f"OC patch: expected 1 perfcl corner-frequency update, did {changed}")
-# Raise top-corner voltage windows: ceiling 1068 -> 1120 mV, floor 844 -> 960 mV
-# for pwrcl corner 8 and perfcl corner 7 (last entry of each list).
-start = next(i for i, l in enumerate(lines) if "apc0_pwrcl_vreg:" in l)
-for i in range(start, len(lines)):
-    if "qcom,cpr-voltage-ceiling" in lines[i]:
-        for j in range(i, i + 4):
-            if "1068000 1068000 1068000" in lines[j]:
-                lines[j] = lines[j].replace("1068000 1068000 1068000", "1068000 1068000 1120000")
-                break
-        break
-for i in range(start, len(lines)):
-    if "qcom,cpr-voltage-floor" in lines[i]:
-        for j in range(i, i + 4):
-            if "844000" in lines[j]:
-                lines[j] = lines[j].replace("844000", "960000")
-                break
-        break
-start = next(i for i, l in enumerate(lines) if "apc1_perfcl_vreg:" in l)
-for prop, old_val, new_val in (("qcom,cpr-voltage-ceiling", "1068000", "1120000"),
-                               ("qcom,cpr-voltage-floor", "844000", "960000")):
-    for i in range(start, len(lines)):
-        if prop in lines[i]:
-            for j in range(i, i + 4):
-                if old_val in lines[j]:
-                    lines[j] = lines[j].replace(old_val, new_val, 1)
-                    break
-            break
 Path(reg).write_text("".join(lines))
 print("OC patch: regulator corner-frequencies updated (pwrcl x4, perfcl bin1 x1)")
-print("OC patch: top-corner voltage windows raised (ceiling 1120 mV, floor 960 mV)")
 PY
-# Remove kernel CPU thermal throttling: no cpufreq cooling device, no LMH
-# DCVS limits, no CPU-isolate cooling. Thermal sensors and emergency
-# trips stay; userspace thermal services may still cap via sysfs.
-# include/linux/cpu_cooling.h has a duplicate cpufreq_platform_cooling_register
-# stub in the !CONFIG_CPU_THERMAL path (second copy under the THERMAL_OF else
-# branch); remove it so the tree builds with CPU_THERMAL off.
-python3 - <<'PYEOF'
-from pathlib import Path
-path = Path("include/linux/cpu_cooling.h")
-src = path.read_text()
-dup = """static inline struct thermal_cooling_device *
-cpufreq_platform_cooling_register(struct cpufreq_policy *policy,
-\t\t\t\t\tstruct cpu_cooling_ops *ops)
-{
-\treturn NULL;
-}
-#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"""
-fixed = "#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"
-if src.count(dup) != 1:
-    raise SystemExit(f"cpu_cooling.h duplicate stub not found exactly once ({src.count(dup)})")
-path.write_text(src.replace(dup, fixed))
-print("Removed duplicate cpufreq_platform_cooling_register stub from cpu_cooling.h")
-PYEOF
-set_config "$FINAL_DEFCONFIG" "# CONFIG_CPU_THERMAL is not set" || exit $?
-set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_THERMAL_LIMITS_DCVS is not set" || exit $?
-set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_CPU_ISOLATE_COOLING_DEVICE is not set" || exit $?
-echo "-- Kernel CPU thermal throttling disabled (CPU_THERMAL, LMH DCVS, CPU isolate cooling)."
-echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
+echo "-- SDM660 CPU overclock applied: little 2112 MHz, big 2457.6 MHz."
