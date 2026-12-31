@@ -368,3 +368,81 @@ set_config "$FINAL_DEFCONFIG" "# CONFIG_LRU_GEN_STATS is not set" || exit $?
 
 echo "Fleux MGLRU source backport merged into SDM660 tree; EEVDF baseline preserved."
 
+
+# --- SDM660 CPU overclock (a9y18qlte) ---
+# Little cluster: 1843.2 -> 1996.8 MHz (L_VAL 96 -> 104; freq = 19.2 MHz * L_VAL).
+#   The 1996.8 row is synthesized from the vendor OSM LUT pattern; no vendor
+#   speedbin ships it. Voltage corner stays 8 (ceiling 1068 mV), so it may
+#   be unstable under load on some silicon.
+# Big cluster: 2208 -> 2457.6 MHz by copying the vendor speedbin0 top row
+#   into the speedbin1 table (this device reports a 2208 MHz big-cluster cap).
+#   Voltage corner stays 7 (ceiling 1068 mV).
+# cpufreq table and CPR corner-frequencies are updated to match.
+echo "-- Applying SDM660 CPU overclock (little 1996.8 MHz, big 2457.6 MHz)..."
+python3 - <<'PY'
+from pathlib import Path
+
+def replace_exact(path, old, new, count):
+    p = Path(path)
+    s = p.read_text()
+    found = s.count(old)
+    if found != count:
+        raise SystemExit(f"OC patch: expected {count} occurrence(s) of {old!r} in {path}, found {found}")
+    p.write_text(s.replace(old, new))
+    print(f"OC patch: {path}: {old} -> {new} (x{count})")
+
+dtsi = "arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi"
+# Little cluster top row in pwrcl speedbin0/1/4 tables (identical rows).
+replace_exact(dtsi,
+    "<  1843200000 0x04040060 0x094c004c 0x3 8 >",
+    "<  1996800000 0x04040068 0x09530053 0x3 8 >", 3)
+# Big cluster: speedbin1 top row -> vendor speedbin0 top row.
+replace_exact(dtsi,
+    "<  2208000000 0x04040073 0x0b5c005c 0x3 7 >",
+    "<  2457600000 0x04040080 0x0c660066 0x3 7 >", 1)
+# cpufreq table for the little cluster.
+replace_exact(dtsi, "< 1843200 >;", "< 1996800 >;", 1)
+
+reg = "arch/arm64/boot/dts/vendor/qcom/sdm660-regulator.dtsi"
+lines = Path(reg).read_text().splitlines(True)
+# pwrcl corner-frequencies block: raise corner-8 frequency to 1996.8 MHz.
+for i, line in enumerate(lines):
+    if "apc0_pwrcl_vreg:" in line:
+        start = i
+        break
+else:
+    raise SystemExit("OC patch: apc0_pwrcl_vreg not found")
+changed = 0
+for i in range(start, len(lines)):
+    if "qcom,allow-voltage-interpolation" in lines[i]:
+        break
+    if "1843200000" in lines[i]:
+        lines[i] = lines[i].replace("1843200000", "1996800000")
+        changed += 1
+if changed != 4:
+    raise SystemExit(f"OC patch: expected 4 pwrcl corner-frequency updates, did {changed}")
+# perfcl corner-frequencies, speed bin 1 only: corner-7 -> 2457.6 MHz.
+for i, line in enumerate(lines):
+    if "apc1_perfcl_vreg:" in line:
+        start = i
+        break
+else:
+    raise SystemExit("OC patch: apc1_perfcl_vreg not found")
+changed = 0
+in_bin1 = False
+for i in range(start, len(lines)):
+    if "qcom,allow-voltage-interpolation" in lines[i]:
+        break
+    if "qcom,corner-frequencies" in lines[i]:
+        in_bin1 = True
+        continue
+    if in_bin1 and "2208000000" in lines[i]:
+        lines[i] = lines[i].replace("2208000000", "2457600000")
+        changed += 1
+        break
+if changed != 1:
+    raise SystemExit(f"OC patch: expected 1 perfcl corner-frequency update, did {changed}")
+Path(reg).write_text("".join(lines))
+print("OC patch: regulator corner-frequencies updated (pwrcl x4, perfcl bin1 x1)")
+PY
+echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
