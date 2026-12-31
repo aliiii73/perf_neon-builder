@@ -446,3 +446,30 @@ print("OC patch: regulator corner-frequencies updated (pwrcl x4, perfcl bin1 x1)
 PY
 echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
 
+
+# Remove kernel CPU thermal throttling: no cpufreq cooling device, no LMH
+# DCVS limits, no CPU-isolate cooling. Thermal sensors and emergency trips
+# stay. include/linux/cpu_cooling.h has a duplicate
+# cpufreq_platform_cooling_register stub in the !CONFIG_CPU_THERMAL path;
+# remove it so the tree builds with CPU_THERMAL off.
+python3 - <<'PYEOF'
+from pathlib import Path
+path = Path("include/linux/cpu_cooling.h")
+src = path.read_text()
+dup = """static inline struct thermal_cooling_device *
+cpufreq_platform_cooling_register(struct cpufreq_policy *policy,
+\t\t\t\t\tstruct cpu_cooling_ops *ops)
+{
+\treturn NULL;
+}
+#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"""
+fixed = "#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"
+if src.count(dup) != 1:
+    raise SystemExit(f"cpu_cooling.h duplicate stub not found exactly once ({src.count(dup)})")
+path.write_text(src.replace(dup, fixed))
+print("Removed duplicate cpufreq_platform_cooling_register stub from cpu_cooling.h")
+PYEOF
+set_config "$FINAL_DEFCONFIG" "# CONFIG_CPU_THERMAL is not set" || exit $?
+set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_THERMAL_LIMITS_DCVS is not set" || exit $?
+set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_CPU_ISOLATE_COOLING_DEVICE is not set" || exit $?
+echo "-- Kernel CPU thermal throttling disabled (CPU_THERMAL, LMH DCVS, CPU isolate cooling)."
