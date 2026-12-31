@@ -370,14 +370,14 @@ echo "Fleux MGLRU source backport merged into SDM660 tree; EEVDF baseline preser
 
 
 # --- SDM660 CPU overclock (a9y18qlte) ---
-# Little cluster: 1843.2 -> 2112 MHz (L_VAL 96 -> 110; freq = 19.2 MHz * L_VAL).
-#   The 2112 row is synthesized from the vendor OSM LUT pattern; no vendor
+# Little cluster: 1843.2 -> 1996.8 MHz (L_VAL 96 -> 104; freq = 19.2 MHz * L_VAL).
+#   The 1996.8 row is synthesized from the vendor OSM LUT pattern; no vendor
 #   speedbin ships it. Corner 8 voltage window stock.
 # Big cluster: 2208 -> 2457.6 MHz by copying the vendor speedbin0 top row
 #   into the speedbin1 table (this device reports a 2208 MHz big-cluster cap).
 #   Corner 7 voltage window stock.
 # cpufreq table and CPR corner-frequencies are updated to match.
-echo "-- Applying SDM660 CPU overclock (little 2112 MHz, big 2457.6 MHz, stock voltage, CPU thermal on)..."
+echo "-- Applying SDM660 CPU overclock (little 1996.8 MHz, big 2457.6 MHz, stock voltage, CPU thermal on, GPU 750 MHz)..."
 python3 - <<'PY'
 from pathlib import Path
 
@@ -394,17 +394,17 @@ dtsi = "arch/arm64/boot/dts/vendor/qcom/sdm660.dtsi"
 # Little cluster top row in pwrcl speedbin0/1/4 tables (identical rows).
 replace_exact(dtsi,
     "<  1843200000 0x04040060 0x094c004c 0x3 8 >",
-    "<  2112000000 0x0404006e 0x09570057 0x3 8 >", 3)
+    "<  1996800000 0x04040068 0x09530053 0x3 8 >", 3)
 # Big cluster: speedbin1 top row -> vendor speedbin0 top row.
 replace_exact(dtsi,
     "<  2208000000 0x04040073 0x0b5c005c 0x3 7 >",
     "<  2457600000 0x04040080 0x0c660066 0x3 7 >", 1)
 # cpufreq table for the little cluster.
-replace_exact(dtsi, "< 1843200 >;", "< 2112000 >;", 1)
+replace_exact(dtsi, "< 1843200 >;", "< 1996800 >;", 1)
 
 reg = "arch/arm64/boot/dts/vendor/qcom/sdm660-regulator.dtsi"
 lines = Path(reg).read_text().splitlines(True)
-# pwrcl corner-frequencies block: raise corner-8 frequency to 2112 MHz.
+# pwrcl corner-frequencies block: raise corner-8 frequency to 1996.8 MHz.
 for i, line in enumerate(lines):
     if "apc0_pwrcl_vreg:" in line:
         start = i
@@ -416,7 +416,7 @@ for i in range(start, len(lines)):
     if "qcom,allow-voltage-interpolation" in lines[i]:
         break
     if "1843200000" in lines[i]:
-        lines[i] = lines[i].replace("1843200000", "2112000000")
+        lines[i] = lines[i].replace("1843200000", "1996800000")
         changed += 1
 if changed != 4:
     raise SystemExit(f"OC patch: expected 4 pwrcl corner-frequency updates, did {changed}")
@@ -444,4 +444,51 @@ if changed != 1:
 Path(reg).write_text("".join(lines))
 print("OC patch: regulator corner-frequencies updated (pwrcl x4, perfcl bin1 x1)")
 PY
-echo "-- SDM660 CPU overclock applied: little 2112 MHz, big 2457.6 MHz."
+echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz, GPU 750 MHz."
+
+# GPU unlock: this device's Adreno 512 speed bin (pwrlevels-3, speed-bin 135)
+# tops out at 647 MHz. Prepend the vendor TURBO levels from pwrlevels-0
+# (750 and 700 MHz, turbo voltage corner already defined in gfxfreq-corner)
+# and renumber the existing levels. Initial pwrlevel shifts by the same +2
+# so the boot level stays at 266 MHz.
+python3 - <<'PY'
+from pathlib import Path
+import re
+path = Path("arch/arm64/boot/dts/vendor/qcom/sdm660-gpu.dtsi")
+src = path.read_text()
+start = src.index("qcom,gpu-pwrlevels-3 {")
+end = src.index("qcom,gpu-pwrlevels-4 {", start)
+block = src[start:end]
+assert "qcom,speed-bin = <135>;" in block
+assert block.count("qcom,gpu-freq = <647000000>;") == 1
+assert "750000000" not in block
+# Renumber existing levels +2 (from highest down to avoid collisions).
+for n in range(6, -1, -1):
+    block = block.replace(f"qcom,gpu-pwrlevel@{n} {{", f"qcom,gpu-pwrlevel@{n+2} {{")
+    block = block.replace(f"reg = <{n}>;", f"reg = <{n+2}>;")
+block = block.replace("qcom,initial-pwrlevel = <4>;", "qcom,initial-pwrlevel = <6>;")
+turbo = """\t\t\t\t/* TURBO (unlocked from speed-bin 0 table) */
+\t\t\t\tqcom,gpu-pwrlevel@0 {
+\t\t\t\t\treg = <0>;
+\t\t\t\t\tqcom,gpu-freq = <750000000>;
+\t\t\t\t\tqcom,bus-freq = <13>;
+\t\t\t\t\tqcom,bus-min = <12>;
+\t\t\t\t\tqcom,bus-max = <13>;
+\t\t\t\t};
+
+\t\t\t\t/* TURBO (unlocked from speed-bin 0 table) */
+\t\t\t\tqcom,gpu-pwrlevel@1 {
+\t\t\t\t\treg = <1>;
+\t\t\t\t\tqcom,gpu-freq = <700000000>;
+\t\t\t\t\tqcom,bus-freq = <11>;
+\t\t\t\t\tqcom,bus-min = <11>;
+\t\t\t\t\tqcom,bus-max = <13>;
+\t\t\t\t};
+
+"""
+anchor = "\t\t\t\t/* NOM_L1 */"
+assert block.count(anchor) == 1
+block = block.replace(anchor, turbo + anchor)
+path.write_text(src[:start] + block + src[end:])
+print("OC patch: GPU pwrlevels-3 unlocked to 750 MHz (700 MHz step added)")
+PY
