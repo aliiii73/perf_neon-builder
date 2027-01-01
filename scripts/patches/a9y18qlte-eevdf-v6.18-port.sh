@@ -656,6 +656,10 @@ replace_exact(fair,
     "\t\tlag += div64_long(lag * scale_load_down(se->load.weight),\n"
     "\t\t\t\t  load);", 1)
 
+replace_exact(fair,
+    '#include "walt.h"\n',
+    '#include "walt.h"\n#include <linux/math64.h>\n#include <linux/overflow.h>\n', 1)
+
 print("EEVDF74 patch: all replacements applied")
 PY
 echo "-- EEVDF v7.4 delta applied (BORE removed, WALT/SchedTune kept)."
@@ -886,6 +890,7 @@ assert 'LZ4_VERSION_MINOR   11' in (src / "lz4.h").read_text()
 
 prefix = """/* Adapted from LZ4 upstream v1.11.1 for this kernel tree. */
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #define LZ4_STATIC_LINKING_ONLY
