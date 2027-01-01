@@ -916,12 +916,34 @@ prefix = """/* Adapted from LZ4 upstream v1.11.1 for this kernel tree. */
 #include <linux/module.h>
 #include <linux/string.h>
 #include <linux/types.h>
+#undef current
+#ifndef UINT_MAX
+#define UINT_MAX 4294967295U
+#endif
+#ifndef LZ4_STATIC_LINKING_ONLY
 #define LZ4_STATIC_LINKING_ONLY
-#define LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION
+#endif
+#ifndef LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION
+#define LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION 1
+#endif
+#ifndef LZ4_FREESTANDING
 #define LZ4_FREESTANDING 1
+#endif
+#ifndef LZ4_MEMORY_USAGE
+#define LZ4_MEMORY_USAGE 14
+#endif
+#ifndef LZ4_FORCE_NOINLINE
+#define LZ4_FORCE_NOINLINE static noinline
+#endif
+#ifndef LZ4_memcpy
 #define LZ4_memcpy memcpy
+#endif
+#ifndef LZ4_memset
 #define LZ4_memset memset
+#endif
+#ifndef LZ4_memmove
 #define LZ4_memmove memmove
+#endif
 """
 
 def adapt(name):
@@ -1070,7 +1092,8 @@ old = "ccflags-y += -O3\n"
 new = ("ccflags-y += -O3\n"
        "ccflags-y += -Wno-error=unused-macros -Wno-error=missing-prototypes\n"
        "ccflags-y += -Wno-error=unused-function -Wno-error=unused-parameter\n"
-       "ccflags-y += -Wno-error=unused-variable -Wno-error=unused-but-set-variable\n")
+       "ccflags-y += -Wno-error=unused-variable -Wno-error=unused-but-set-variable\n"
+       "ccflags-y += -Wno-error=macro-redefined -Wno-error=strict-prototypes\n")
 if s.count(old) != 1:
     raise SystemExit(f"lib/lz4/Makefile: expected 1 of {old!r}, found {s.count(old)}")
 p.write_text(s.replace(old, new))
