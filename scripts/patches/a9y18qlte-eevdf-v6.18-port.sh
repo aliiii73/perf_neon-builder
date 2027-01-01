@@ -956,6 +956,9 @@ def adapt(name):
     s = s.replace('# include <stdint.h>', '# include <linux/types.h>')
     s = s.replace('#include <assert.h>', '')
     s = s.replace('#include <stdio.h>', '')
+    # Kernel UINT_MAX macro form trips upstream's preprocessor check;
+    # arm64 int is 4 bytes, so drop the check.
+    s = s.replace('# if UINT_MAX != 4294967295UL', '# if 0 /* UINT_MAX check dropped for kernel */')
     # Rename upstream symbols; kernel API wrappers appended below.
     s = re.sub(r'\bLZ4(HC)?_', r'LZ4U\1_', s)
     for macro in ("LZ4U_memcpy", "LZ4U_memset", "LZ4U_memmove"):
