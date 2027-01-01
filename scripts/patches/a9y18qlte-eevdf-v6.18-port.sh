@@ -630,7 +630,7 @@ replace_exact(fair,
     "\tif (se->sched_delayed) {\n"
     "\t\tvlag = max(vlag, se->vlag);\n"
     "\t\tif (sched_feat(DELAY_ZERO))\n"
-    "\t\t\tvlag = min_t(s64, vlag, 0);\n"
+    "\t\t\tvlag = min(vlag, 0);\n"
     "\t}\n"
     "\tse->vlag = vlag;\n"
     "\treturn avruntime - vlag != se->vruntime;\n"
@@ -663,27 +663,6 @@ replace_exact(fair,
 print("EEVDF74 patch: all replacements applied")
 PY
 echo "-- EEVDF v7.4 delta applied (BORE removed, WALT/SchedTune kept)."
-
-# v9 build fix: in this tree se->cfs_rq is struct cfs_rq * (FAIR_GROUP_SCHED,
-# include/linux/sched.h) and the cfs_rq parameter is already a pointer, so
-# comparing se->cfs_rq against &cfs_rq is both a distinct-pointer-type error
-# and wrong semantics (address of the local parameter). Compare against
-# cfs_rq itself: entity queued on a different cfs_rq than the current one.
-python3 - <<'PYEOF'
-from pathlib import Path
-p = Path("kernel/sched/fair.c")
-s = p.read_text()
-old = "if (se->cfs_rq && se->cfs_rq != &cfs_rq && se->cfs_rq->curr == se)"
-new = "if (se->cfs_rq && se->cfs_rq != cfs_rq && se->cfs_rq->curr == se)"
-n = s.count(old)
-if n == 1:
-    p.write_text(s.replace(old, new))
-    print("EEVDF74 fix: se->cfs_rq comparison corrected to pointer semantics")
-elif n == 0:
-    print("EEVDF74 fix: se->cfs_rq/&cfs_rq line not present in this tree, nothing to fix")
-else:
-    raise SystemExit(f"EEVDF74 fix: expected at most 1 occurrence, found {n}")
-PYEOF
 
 # --- zsmalloc optimizations from Linux 7.3 ---
 # Upstream 7.3 encodes class_idx into obj so zs_free() can locate the
@@ -1056,3 +1035,21 @@ p.write_text(s)
 print("LZ4 header: HC stream size updated for v1.11.1")
 PY
 echo "-- LZ4 v1.11.1 synced (kernel API preserved, format compatible)."
+# Upstream LZ4 core triggers -Werror unused-macros / missing-prototypes
+# (and potentially unused-function/parameter) under this tree's W=1 flags.
+# Demote those to warnings for lib/lz4 only; covers lz4_compress,
+# lz4hc_compress and lz4_decompress objects alike.
+python3 - <<'PY'
+from pathlib import Path
+p = Path("lib/lz4/Makefile")
+s = p.read_text()
+old = "ccflags-y += -O3\n"
+new = ("ccflags-y += -O3\n"
+       "ccflags-y += -Wno-error=unused-macros -Wno-error=missing-prototypes\n"
+       "ccflags-y += -Wno-error=unused-function -Wno-error=unused-parameter\n"
+       "ccflags-y += -Wno-error=unused-variable -Wno-error=unused-but-set-variable\n")
+if s.count(old) != 1:
+    raise SystemExit(f"lib/lz4/Makefile: expected 1 of {old!r}, found {s.count(old)}")
+p.write_text(s.replace(old, new))
+print("lib/lz4/Makefile: upstream LZ4 warnings demoted from -Werror")
+PY
