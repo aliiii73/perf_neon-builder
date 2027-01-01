@@ -610,11 +610,14 @@ replace_exact(fair,
     "\t\t      u64 avruntime)\n"
     "{\n"
     "\tu64 max_slice = cfs_rq_max_slice(cfs_rq) + TICK_NSEC;\n"
-    "\ts64 vlag, limit;\n"
+    "\ts64 limit = calc_delta_fair(max_slice, se);\n"
     "\n"
-    "\tvlag = avruntime - se->vruntime;\n"
-    "\tlimit = calc_delta_fair(max_slice, se);\n"
-    "\treturn clamp(vlag, -limit, limit);\n"
+    "\t/* Same as upstream clamp(vlag, -limit, limit) with\n"
+    "\t * vlag = avruntime - se->vruntime, written with clamp_t\n"
+    "\t * so this tree's min/max macros cannot leave vlag\n"
+    "\t * set-but-unused under -Werror. */\n"
+    "\treturn clamp_t(s64, (s64)(avruntime - se->vruntime),\n"
+    "\t\t       -limit, limit);\n"
     "}\n"
     "\n"
     "/*\n"
@@ -630,7 +633,7 @@ replace_exact(fair,
     "\tif (se->sched_delayed) {\n"
     "\t\tvlag = max(vlag, se->vlag);\n"
     "\t\tif (sched_feat(DELAY_ZERO))\n"
-    "\t\t\tvlag = min(vlag, 0);\n"
+    "\t\t\tvlag = min_t(s64, vlag, 0);\n"
     "\t}\n"
     "\tse->vlag = vlag;\n"
     "\treturn avruntime - vlag != se->vruntime;\n"
@@ -663,6 +666,25 @@ replace_exact(fair,
 print("EEVDF74 patch: all replacements applied")
 PY
 echo "-- EEVDF v7.4 delta applied (BORE removed, WALT/SchedTune kept)."
+
+# v9 build fix (restored; a stale-file push reverted it): builder-side
+# patches may leave a se->cfs_rq vs &cfs_rq comparison in fair.c; cfs_rq
+# parameter is already a pointer, so compare against cfs_rq itself.
+python3 - <<'PYEOF'
+from pathlib import Path
+p = Path("kernel/sched/fair.c")
+s = p.read_text()
+old = "if (se->cfs_rq && se->cfs_rq != &cfs_rq && se->cfs_rq->curr == se)"
+new = "if (se->cfs_rq && se->cfs_rq != cfs_rq && se->cfs_rq->curr == se)"
+n = s.count(old)
+if n == 1:
+    p.write_text(s.replace(old, new))
+    print("EEVDF74 fix: se->cfs_rq comparison corrected")
+elif n == 0:
+    print("EEVDF74 fix: se->cfs_rq/&cfs_rq line not present, nothing to fix")
+else:
+    raise SystemExit(f"EEVDF74 fix: expected at most 1, found {n}")
+PYEOF
 
 # --- zsmalloc optimizations from Linux 7.3 ---
 # Upstream 7.3 encodes class_idx into obj so zs_free() can locate the
