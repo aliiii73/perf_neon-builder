@@ -1100,3 +1100,51 @@ if s.count(old) != 1:
 p.write_text(s.replace(old, new))
 print("lib/lz4/Makefile: upstream LZ4 warnings demoted from -Werror")
 PY
+
+# v11 launch boost pack: ROM init never sets input_boost_freq, so input
+# boost was effectively off. Enable kernel-side at OC ceilings and lock
+# against userspace zeroing: little cpu0-3 1996800, big cpu4-7 2457600,
+# input_boost_ms 200 (floor), sched_boost_on_input on (locked).
+python3 - <<'PY'
+from pathlib import Path
+p = Path("drivers/cpufreq/cpu-boost.c")
+s = p.read_text()
+def rep(old, new):
+    global s
+    if s.count(old) != 1:
+        raise SystemExit(f"cpu-boost.c: expected 1 of {old!r}, found {s.count(old)}")
+    s = s.replace(old, new)
+
+rep("static unsigned int input_boost_ms = 40;",
+    "static unsigned int input_boost_ms = 200;")
+rep("static unsigned int sched_boost_on_input;",
+    "static unsigned int sched_boost_on_input = 1;")
+# Lock sched_boost_on_input on: any write keeps it 1.
+rep("store_one(sched_boost_on_input);",
+    "static ssize_t store_sched_boost_on_input(struct kobject *kobj,\n"
+    "\t\t\t\t\t  struct kobj_attribute *attr,\n"
+    "\t\t\t\t\t  const char *buf, size_t count)\n"
+    "{\n\tsched_boost_on_input = 1;\n\treturn count;\n}")
+# input_boost_ms floor of 200ms.
+rep("store_one(input_boost_ms);",
+    "static ssize_t store_input_boost_ms(struct kobject *kobj,\n"
+    "\t\t\t\t    struct kobj_attribute *attr,\n"
+    "\t\t\t\t    const char *buf, size_t count)\n"
+    "{\n\tunsigned int val;\n\n"
+    "\tif (sscanf(buf, \"%u\", &val) != 1)\n\t\treturn -EINVAL;\n"
+    "\tinput_boost_ms = val < 200 ? 200 : val;\n\treturn count;\n}")
+# Ignore zero freq writes (single-number form).
+rep("\t\tfor_each_possible_cpu(i)\n\t\t\tper_cpu(sync_info, i).input_boost_freq = val;",
+    "\t\tif (!val)\n\t\t\treturn count;\n"
+    "\t\tfor_each_possible_cpu(i)\n\t\t\tper_cpu(sync_info, i).input_boost_freq = val;")
+# Ignore zero freq writes (cpu:value pair form).
+rep("\t\tper_cpu(sync_info, cpu).input_boost_freq = val;",
+    "\t\tif (val)\n\t\t\tper_cpu(sync_info, cpu).input_boost_freq = val;")
+# Defaults at init + enabled.
+rep("\tfor_each_possible_cpu(cpu) {\n\t\ts = &per_cpu(sync_info, cpu);\n\t\ts->cpu = cpu;\n\t}",
+    "\tfor_each_possible_cpu(cpu) {\n\t\ts = &per_cpu(sync_info, cpu);\n\t\ts->cpu = cpu;\n"
+    "\t\ts->input_boost_freq = cpu < 4 ? 1996800 : 2457600;\n\t}\n"
+    "\tinput_boost_enabled = true;")
+p.write_text(s)
+print("cpu-boost.c: v11 launch boost defaults locked (1996800/2457600, 200ms, sched boost on)")
+PY
