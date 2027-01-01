@@ -1,5 +1,5 @@
 #!/bin/bash
-# v9: EEVDF 7.4 + zsmalloc 7.3 + LZ4 1.11.1 (BORE removed)
+# v10: EEVDF 7.4 + zsmalloc 7.3 + LZ4 1.12.0 (BORE removed)
 # MGLRU backport sourced from Fleux's Linux 4.19.325 implementation.
 # Source: daliboss/fleux commit 392b6788c2c9dd0a4055ce986a9fe4c6f0c7fe95
 # Parent: 5afb5122951c4d38e5c340758b5fc53a8372568a
@@ -451,7 +451,7 @@ echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
 
 
 
-# --- v9: EEVDF from Linux 7.4 + zsmalloc from Linux 7.3 + LZ4 v1.11.1 ---
+# --- v9: EEVDF from Linux 7.4 + zsmalloc from Linux 7.3 + LZ4 v1.12.0 ---
 # BORE (v8) removed: benchmark worse and UI not improved on device.
 # EEVDF delta ported from torvalds/linux v7.4 kernel/sched/fair.c onto
 # this 4.19/WALT tree (avg_vruntime zero_vruntime rework depends on
@@ -893,25 +893,25 @@ print("ZSMALLOC73 patch: all replacements applied")
 PY
 echo "-- zsmalloc v7.3 optimizations applied."
 
-# --- LZ4 upstream sync to v1.11.1 ---
+# --- LZ4 upstream sync to v1.12.0 ---
 # Downloads the pinned upstream release, adapts lib/lz4.c + lib/lz4hc.c
 # to the kernel (freestanding, no malloc), renames upstream symbols to
 # LZ4U_* and appends wrappers preserving this tree's kernel LZ4 API
 # (wrkmem variants used by crypto/zram). Block format unchanged.
-echo "-- Syncing LZ4 to upstream v1.11.1..."
-LZ4_TARBALL="/tmp/lz4-v1.11.1.tar.gz"
-curl -fLsS --retry 3 "https://github.com/lz4/lz4/archive/refs/tags/v1.11.1.tar.gz" -o "$LZ4_TARBALL"
-echo "683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7  $LZ4_TARBALL" | sha256sum -c -
-rm -rf /tmp/lz4-1.11.1
+echo "-- Syncing LZ4 to upstream v1.12.0..."
+LZ4_TARBALL="/tmp/lz4-v1.12.0.tar.gz"
+curl -fLsS --retry 3 "https://github.com/lz4/lz4/archive/refs/tags/v1.12.0.tar.gz" -o "$LZ4_TARBALL"
+echo "90da509d3f0e5d4c6457ab1046a32c986a8e0785ab899086df1cffbcc2220954  $LZ4_TARBALL" | sha256sum -c -
+rm -rf /tmp/lz4-1.12.0
 tar -xzf "$LZ4_TARBALL" -C /tmp
 python3 - <<'PY'
 from pathlib import Path
 import re
 
-src = Path("/tmp/lz4-1.11.1/lib")
-assert 'LZ4_VERSION_MINOR   11' in (src / "lz4.h").read_text()
+src = Path("/tmp/lz4-1.12.0/lib")
+assert 'LZ4_VERSION_MINOR   12' in (src / "lz4.h").read_text()
 
-prefix = """/* Adapted from LZ4 upstream v1.11.1 for this kernel tree. */
+prefix = """/* Adapted from LZ4 upstream v1.12.0 for this kernel tree. */
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -985,7 +985,7 @@ core = adapt("lz4.c")
 core = core.replace('#include "lz4.h"', '#include "lz4.h"\n#include <linux/lz4.h>')
 wrappers = r'''
 
-/* Kernel API wrappers (this tree's include/linux/lz4.h) over LZ4 v1.11.1. */
+/* Kernel API wrappers (this tree's include/linux/lz4.h) over LZ4 v1.12.0. */
 int LZ4_compress_fast(const char *source, char *dest, int inputSize,
 		      int maxOutputSize, int acceleration, void *wrkmem)
 {
@@ -1043,7 +1043,7 @@ hc = adapt("lz4hc.c")
 hc = hc.replace('#include "lz4hc.h"', '#include "lz4hc.h"\n#include <linux/lz4.h>')
 hc_wrappers = r'''
 
-/* Kernel API wrappers over LZ4HC v1.11.1. */
+/* Kernel API wrappers over LZ4HC v1.12.0. */
 int LZ4_compress_HC(const char *src, char *dst, int srcSize, int dstCapacity,
 		    int compressionLevel, void *wrkmem)
 {
@@ -1063,26 +1063,21 @@ Path("lib/lz4/lz4hc_compress.c").write_text(prefix + hc + hc_wrappers)
 
 # Decompress object is now part of the upstream core object.
 Path("lib/lz4/lz4_decompress.c").write_text(
-    "/* LZ4 v1.11.1: decompression is in lz4_compress.c (upstream core). */\n"
+    "/* LZ4 v1.12.0: decompression is in lz4_compress.c (upstream core). */\n"
     "#include <linux/module.h>\n")
-print("LZ4 v1.11.1 core adapted into lib/lz4")
+print("LZ4 v1.12.0 core adapted into lib/lz4")
 PY
-# HC state grew by 8 bytes in v1.11.1 (262192 -> 262200).
+# HC state size unchanged in v1.12.0 (262200, set in v9); verify only.
 python3 - <<'PY'
 from pathlib import Path
-p = Path("include/linux/lz4.h")
-s = p.read_text()
-for old, new in (("#define LZ4_STREAMHCSIZE        262192",
-                  "#define LZ4_STREAMHCSIZE        262200"),
-                 ("#define LZ4_STREAMHCSIZE_SIZET (262192 / sizeof(size_t))",
-                  "#define LZ4_STREAMHCSIZE_SIZET (262200 / sizeof(size_t))")):
-    if s.count(old) != 1:
-        raise SystemExit(f"LZ4 header: expected 1 of {old!r}, found {s.count(old)}")
-    s = s.replace(old, new)
-p.write_text(s)
-print("LZ4 header: HC stream size updated for v1.11.1")
+s = Path("include/linux/lz4.h").read_text()
+for want in ("#define LZ4_STREAMHCSIZE        262200",
+             "#define LZ4_STREAMHCSIZE_SIZET (262200 / sizeof(size_t))"):
+    if s.count(want) != 1:
+        raise SystemExit(f"LZ4 header: expected 1 of {want!r}, found {s.count(want)}")
+print("LZ4 header: HC stream size 262200 verified for v1.12.0")
 PY
-echo "-- LZ4 v1.11.1 synced (kernel API preserved, format compatible)."
+echo "-- LZ4 v1.12.0 synced (kernel API preserved, format compatible)."
 # Upstream LZ4 core triggers -Werror unused-macros / missing-prototypes
 # (and potentially unused-function/parameter) under this tree's W=1 flags.
 # Demote those to warnings for lib/lz4 only; covers lz4_compress,
