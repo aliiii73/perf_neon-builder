@@ -18,6 +18,31 @@ OS="$2"
 # may cd into the kernel tree to apply patches.
 BUILDER_DIR="$(pwd)"
 
+# On failure, surface error lines as GitHub check-run annotations so they are
+# fetchable via the public annotations API without log access/auth.
+annotate_build_errors() {
+    local status=$?
+    if [ "$status" -eq 0 ]; then return; fi
+    local log=""
+    for f in "$BUILDER_DIR/build.log" "$BUILDER_DIR/kernel/build.log" build.log; do
+        if [ -f "$f" ]; then log="$f"; break; fi
+    done
+    if [ -z "$log" ]; then
+        echo "::error::build failed (exit $status), no build.log found"
+        return
+    fi
+    grep -aE "error:|Error [0-9]|undefined reference|FAILED|fatal error" "$log" | head -50 | while IFS= read -r line; do
+        esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+        echo "::error::$esc"
+    done
+    echo "::error::--- tail of build.log ---"
+    tail -30 "$log" | while IFS= read -r line; do
+        esc=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+        echo "::error::$esc"
+    done
+}
+trap annotate_build_errors EXIT
+
 # Load CI environment
 GITHUB_TOKEN="${GITHUB_TOKEN:-}"
 BUILD_DATE="${BUILD_DATE:-$(date +%Y%m%d)}"

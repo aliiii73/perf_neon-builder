@@ -1,4 +1,5 @@
 #!/bin/bash
+# v9: EEVDF 7.4 + zsmalloc 7.3 + LZ4 1.11.1 (BORE removed)
 # MGLRU backport sourced from Fleux's Linux 4.19.325 implementation.
 # Source: daliboss/fleux commit 392b6788c2c9dd0a4055ce986a9fe4c6f0c7fe95
 # Parent: 5afb5122951c4d38e5c340758b5fc53a8372568a
