@@ -447,29 +447,240 @@ PY
 echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
 
 
-# Remove kernel CPU thermal throttling: no cpufreq cooling device, no LMH
-# DCVS limits, no CPU-isolate cooling. Thermal sensors and emergency trips
-# stay. include/linux/cpu_cooling.h has a duplicate
-# cpufreq_platform_cooling_register stub in the !CONFIG_CPU_THERMAL path;
-# remove it so the tree builds with CPU_THERMAL off.
-python3 - <<'PYEOF'
+
+# --- BORE (Burst-Oriented Response Enhancer) on EEVDF ---
+# Port written for this tree: burst tracking skeleton follows the BORE
+# concept (firelzrd/bore-scheduler); the mechanism is EEVDF-native here.
+# A task's continuous runtime since it last slept/yielded ("burst") is
+# turned into a penalty level. The penalty stretches the entity's EEVDF
+# request slice, which pushes its virtual deadline later, so short-burst
+# interactive tasks are picked ahead of long-burst CPU-bound ones.
+# sysctl kernel.sched_bore=0 restores pure EEVDF slice behaviour.
+# DELAY_DEQUEUE stays off (nodefer baseline) for this first BORE build.
+echo "-- Applying BORE scheduler port on EEVDF..."
+python3 - <<'PY'
 from pathlib import Path
-path = Path("include/linux/cpu_cooling.h")
-src = path.read_text()
-dup = """static inline struct thermal_cooling_device *
-cpufreq_platform_cooling_register(struct cpufreq_policy *policy,
-\t\t\t\t\tstruct cpu_cooling_ops *ops)
+
+def replace_exact(path, old, new, count):
+    p = Path(path)
+    s = p.read_text()
+    found = s.count(old)
+    if found != count:
+        raise SystemExit(f"BORE patch: expected {count} occurrence(s) in {path}, found {found}: {old[:80]!r}")
+    p.write_text(s.replace(old, new))
+    print(f"BORE patch: {path}: ok (x{count})")
+
+# 1. Burst fields in sched_entity.
+replace_exact("include/linux/sched.h",
+    "\tu64\t\t\t\tslice;\n",
+    "\tu64\t\t\t\tslice;\n"
+    "#ifdef CONFIG_SCHED_BORE\n"
+    "\tu64\t\t\t\tburst_time;\n"
+    "\tu16\t\t\t\tburst_prev_penalty;\n"
+    "\tu16\t\t\t\tburst_curr_penalty;\n"
+    "\tu16\t\t\t\tburst_penalty;\n"
+    "#endif\n", 1)
+
+# 2. Sysctl externs.
+replace_exact("include/linux/sched/sysctl.h",
+    "extern unsigned int sysctl_sched_base_slice;",
+    "extern unsigned int sysctl_sched_base_slice;\n"
+    "#ifdef CONFIG_SCHED_BORE\n"
+    "extern unsigned int sysctl_sched_bore;\n"
+    "extern unsigned int sysctl_sched_burst_penalty_offset;\n"
+    "extern unsigned int sysctl_sched_burst_penalty_scale;\n"
+    "#endif", 1)
+
+# 3. BORE helpers + tunables in fair.c, before sched_slice().
+bore_helpers = r'''
+#ifdef CONFIG_SCHED_BORE
+/*
+ * BORE (Burst-Oriented Response Enhancer) port for this EEVDF tree.
+ *
+ * Each fair task accumulates burst_time: continuous runtime since it
+ * last slept or yielded. Past a tolerance (2^offset ns, 16ms by
+ * default) the burst earns a penalty level that grows logarithmically.
+ * The penalty stretches the EEVDF request slice in bore_sched_slice(),
+ * moving the virtual deadline later, so bursty CPU-bound tasks yield
+ * the CPU to short-burst interactive ones. Setting
+ * kernel.sched_bore=0 restores the stock base slice for everyone.
+ */
+unsigned int sysctl_sched_bore = 1;
+unsigned int sysctl_sched_burst_penalty_offset = 24;
+unsigned int sysctl_sched_burst_penalty_scale = 1536;
+
+static bool bore_eligible(struct sched_entity *se)
 {
-\treturn NULL;
+	struct task_struct *p;
+
+	if (!entity_is_task(se))
+		return false;
+	p = task_of(se);
+	return !(p->flags & PF_KTHREAD) &&
+		(p->policy == SCHED_NORMAL || p->policy == SCHED_BATCH);
 }
-#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"""
-fixed = "#endif /* defined(CONFIG_THERMAL_OF) && defined(CONFIG_CPU_THERMAL) */"
-if src.count(dup) != 1:
-    raise SystemExit(f"cpu_cooling.h duplicate stub not found exactly once ({src.count(dup)})")
-path.write_text(src.replace(dup, fixed))
-print("Removed duplicate cpufreq_platform_cooling_register stub from cpu_cooling.h")
-PYEOF
-set_config "$FINAL_DEFCONFIG" "# CONFIG_CPU_THERMAL is not set" || exit $?
-set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_THERMAL_LIMITS_DCVS is not set" || exit $?
-set_config "$FINAL_DEFCONFIG" "# CONFIG_QTI_CPU_ISOLATE_COOLING_DEVICE is not set" || exit $?
-echo "-- Kernel CPU thermal throttling disabled (CPU_THERMAL, LMH DCVS, CPU isolate cooling)."
+
+static u16 bore_calc_penalty(u64 burst_time)
+{
+	unsigned int greed, scale;
+
+	if (!sysctl_sched_bore || !burst_time)
+		return 0;
+	greed = ilog2(burst_time);
+	if (greed <= sysctl_sched_burst_penalty_offset)
+		return 0;
+	scale = min_t(unsigned int, sysctl_sched_burst_penalty_scale, 8192);
+	greed = (greed - sysctl_sched_burst_penalty_offset) * scale >> 10;
+	return min_t(unsigned int, greed, 20);
+}
+
+static void bore_update_curr(struct sched_entity *se, u64 delta_exec)
+{
+	if (!bore_eligible(se))
+		return;
+	if (!sysctl_sched_bore) {
+		se->burst_time = 0;
+		se->burst_curr_penalty = 0;
+		se->burst_prev_penalty = 0;
+		se->burst_penalty = 0;
+		return;
+	}
+	se->burst_time += delta_exec;
+	se->burst_curr_penalty = bore_calc_penalty(se->burst_time);
+	se->burst_penalty = max(se->burst_prev_penalty,
+				se->burst_curr_penalty);
+}
+
+static void bore_restart_burst(struct task_struct *p)
+{
+	struct sched_entity *se = &p->se;
+
+	if (!bore_eligible(se))
+		return;
+	se->burst_prev_penalty = (se->burst_prev_penalty +
+				  se->burst_curr_penalty) / 2;
+	se->burst_curr_penalty = 0;
+	se->burst_time = 0;
+	se->burst_penalty = se->burst_prev_penalty;
+}
+
+static u64 bore_sched_slice(struct sched_entity *se)
+{
+	unsigned int penalty;
+
+	if (!sysctl_sched_bore || !bore_eligible(se))
+		return sysctl_sched_base_slice;
+	penalty = min_t(unsigned int, se->burst_penalty, 12);
+	return sysctl_sched_base_slice +
+		((u64)sysctl_sched_base_slice * penalty >> 2);
+}
+#else
+static inline void bore_update_curr(struct sched_entity *se, u64 delta_exec) {}
+static inline void bore_restart_burst(struct task_struct *p) {}
+static inline u64 bore_sched_slice(struct sched_entity *se)
+{
+	return sysctl_sched_base_slice;
+}
+#endif
+
+'''
+replace_exact("kernel/sched/fair.c",
+    "/*\n * EEVDF uses a per-entity request slice instead of the CFS latency period.\n */",
+    bore_helpers.lstrip("\n") +
+    "/*\n * EEVDF uses a per-entity request slice instead of the CFS latency period.\n */", 1)
+
+# 4. Slice assignment: update_deadline() and place_entity().
+replace_exact("kernel/sched/fair.c",
+    "\tif (!se->custom_slice)\n\t\tse->slice = sysctl_sched_base_slice;",
+    "\tif (!se->custom_slice)\n\t\tse->slice = bore_sched_slice(se);", 2)
+
+# 5. Burst accounting in update_curr().
+replace_exact("kernel/sched/fair.c",
+    "\tcurr->vruntime += calc_delta_fair(delta_exec, curr);",
+    "\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n"
+    "\tbore_update_curr(curr, delta_exec);", 1)
+
+# 6. Burst restart on sleep (dequeue) and yield.
+replace_exact("kernel/sched/fair.c",
+    "static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+    "{\n"
+    "\tstruct cfs_rq *cfs_rq;\n"
+    "\tstruct sched_entity *se = &p->se;\n"
+    "\tint task_sleep = flags & DEQUEUE_SLEEP;",
+    "static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+    "{\n"
+    "\tstruct cfs_rq *cfs_rq;\n"
+    "\tstruct sched_entity *se = &p->se;\n"
+    "\tint task_sleep = flags & DEQUEUE_SLEEP;\n"
+    "\n"
+    "\tif (task_sleep)\n"
+    "\t\tbore_restart_burst(p);", 1)
+
+replace_exact("kernel/sched/fair.c",
+    "\tset_skip_buddy(se);\n}",
+    "\tbore_restart_burst(curr);\n"
+    "\tset_skip_buddy(se);\n}", 1)
+
+# 7. Fork inheritance: child starts with the parent's penalty level.
+replace_exact("kernel/sched/core.c",
+    "\tp->se.sched_delayed\t\t= 0;",
+    "\tp->se.sched_delayed\t\t= 0;\n"
+    "#ifdef CONFIG_SCHED_BORE\n"
+    "\tp->se.burst_time\t\t= 0;\n"
+    "\tp->se.burst_curr_penalty\t= 0;\n"
+    "\tp->se.burst_prev_penalty\t= current->se.burst_penalty;\n"
+    "\tp->se.burst_penalty\t\t= p->se.burst_prev_penalty;\n"
+    "#endif", 1)
+
+# 8. Sysctls (always visible, not gated on CONFIG_SCHED_DEBUG).
+bore_sysctls = """#ifdef CONFIG_SCHED_BORE
+\t{
+\t\t.procname\t= "sched_bore",
+\t\t.data\t\t= &sysctl_sched_bore,
+\t\t.maxlen\t\t= sizeof(unsigned int),
+\t\t.mode\t\t= 0644,
+\t\t.proc_handler\t= proc_dointvec_minmax,
+\t\t.extra1\t\t= &zero,
+\t\t.extra2\t\t= &one,
+\t},
+\t{
+\t\t.procname\t= "sched_burst_penalty_offset",
+\t\t.data\t\t= &sysctl_sched_burst_penalty_offset,
+\t\t.maxlen\t\t= sizeof(unsigned int),
+\t\t.mode\t\t= 0644,
+\t\t.proc_handler\t= proc_dointvec,
+\t},
+\t{
+\t\t.procname\t= "sched_burst_penalty_scale",
+\t\t.data\t\t= &sysctl_sched_burst_penalty_scale,
+\t\t.maxlen\t\t= sizeof(unsigned int),
+\t\t.mode\t\t= 0644,
+\t\t.proc_handler\t= proc_dointvec,
+\t},
+#endif
+"""
+replace_exact("kernel/sysctl.c",
+    "#ifdef CONFIG_SCHED_DEBUG\n\t{\n\t\t.procname       = \"sched_cstate_aware\",",
+    bore_sysctls +
+    "#ifdef CONFIG_SCHED_DEBUG\n\t{\n\t\t.procname       = \"sched_cstate_aware\",", 1)
+
+# 9. Kconfig option.
+replace_exact("init/Kconfig",
+    "menu \"Scheduler features\"\n",
+    "menu \"Scheduler features\"\n"
+    "\n"
+    "config SCHED_BORE\n"
+    "\tbool \"Burst-Oriented Response Enhancer (BORE) scheduler\"\n"
+    "\thelp\n"
+    "\t  BORE tracks each fair task's burst time (continuous runtime\n"
+    "\t  since it last slept or yielded) and penalizes long-burst\n"
+    "\t  CPU-bound tasks by stretching their EEVDF request slice,\n"
+    "\t  prioritizing short-burst interactive tasks. Runtime tunable\n"
+    "\t  via kernel.sched_bore (0 restores pure EEVDF behaviour).\n"
+    "\n"
+    "\t  If in doubt, say N.\n", 1)
+
+print("BORE patch: all replacements applied")
+PY
+set_config "$FINAL_DEFCONFIG" CONFIG_SCHED_BORE=y || exit $?
+echo "-- BORE scheduler applied (kernel.sched_bore sysctl, thermal on)."
