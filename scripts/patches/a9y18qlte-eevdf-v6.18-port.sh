@@ -935,6 +935,9 @@ prefix = """/* Adapted from LZ4 upstream v1.12.0 for this kernel tree. */
 #ifndef LZ4_FORCE_NOINLINE
 #define LZ4_FORCE_NOINLINE static noinline
 #endif
+#ifndef LZ4_SEPARATE_FUNCTION
+#define LZ4_SEPARATE_FUNCTION static noinline
+#endif
 #ifndef LZ4_memcpy
 #define LZ4_memcpy memcpy
 #endif
@@ -965,7 +968,7 @@ def adapt(name):
         s = s.replace(macro, macro.replace("LZ4U", "LZ4", 1))
     # Restore macro names the prefix defines (not symbols).
     for macro in ("LZ4U_STATIC_LINKING_ONLY", "LZ4U_FREESTANDING",
-                  "LZ4U_FORCE_INLINE", "LZ4U_FORCE_NOINLINE",
+                  "LZ4U_FORCE_INLINE", "LZ4U_FORCE_NOINLINE", "LZ4U_SEPARATE_FUNCTION",
                   "LZ4U_ALIGN_TEST", "LZ4U_DEBUG", "LZ4U_DISTANCE_MAX",
                   "LZ4U_MEMORY_USAGE", "LZ4U_HASHLOG", "LZ4U_HASHTABLESIZE",
                   "LZ4U_STREAMSIZE", "LZ4U_STREAMHCSIZE", "LZ4U_MEM_COMPRESS",
