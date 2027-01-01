@@ -448,16 +448,22 @@ echo "-- SDM660 CPU overclock applied: little 1996.8 MHz, big 2457.6 MHz."
 
 
 
-# --- BORE (Burst-Oriented Response Enhancer) on EEVDF ---
-# Port written for this tree: burst tracking skeleton follows the BORE
-# concept (firelzrd/bore-scheduler); the mechanism is EEVDF-native here.
-# A task's continuous runtime since it last slept/yielded ("burst") is
-# turned into a penalty level. The penalty stretches the entity's EEVDF
-# request slice, which pushes its virtual deadline later, so short-burst
-# interactive tasks are picked ahead of long-burst CPU-bound ones.
-# sysctl kernel.sched_bore=0 restores pure EEVDF slice behaviour.
-# DELAY_DEQUEUE stays off (nodefer baseline) for this first BORE build.
-echo "-- Applying BORE scheduler port on EEVDF..."
+
+
+# --- v9: EEVDF from Linux 7.4 + zsmalloc from Linux 7.3 + LZ4 v1.11.1 ---
+# BORE (v8) removed: benchmark worse and UI not improved on device.
+# EEVDF delta ported from torvalds/linux v7.4 kernel/sched/fair.c onto
+# this 4.19/WALT tree (avg_vruntime zero_vruntime rework depends on
+# h_load/sum_weight infrastructure absent here, so the weighted-average
+# core is kept; the 7.4 selection/lag/placement semantics are ported):
+#  - entity_before(): tree ordered by virtual deadline (7.4), was vruntime
+#  - update_min_vruntime(): use augmented root min_vruntime (7.4)
+#  - entity_lag(): lag bound from max slice + TICK_NSEC (7.4), was 2*slice
+#  - update_entity_lag(): bool return + delayed-dequeue lag clamping (7.4)
+#  - place_entity(): overflow-safe lag inflation form (7.4)
+#  - pick_eevdf(): PICK_BUDDY fast path (7.4)
+#  - vruntime_eligible(): multiplication overflow guard (7.4)
+echo "-- Applying EEVDF v7.4 delta..."
 python3 - <<'PY'
 from pathlib import Path
 
@@ -466,221 +472,559 @@ def replace_exact(path, old, new, count):
     s = p.read_text()
     found = s.count(old)
     if found != count:
-        raise SystemExit(f"BORE patch: expected {count} occurrence(s) in {path}, found {found}: {old[:80]!r}")
+        raise SystemExit(f"EEVDF74 patch: expected {count} in {path}, found {found}: {old[:80]!r}")
     p.write_text(s.replace(old, new))
-    print(f"BORE patch: {path}: ok (x{count})")
+    print(f"EEVDF74 patch: {path}: ok (x{count})")
 
-# 1. Burst fields in sched_entity.
-replace_exact("include/linux/sched.h",
-    "\tu64\t\t\t\tslice;\n",
-    "\tu64\t\t\t\tslice;\n"
-    "#ifdef CONFIG_SCHED_BORE\n"
-    "\tu64\t\t\t\tburst_time;\n"
-    "\tu16\t\t\t\tburst_prev_penalty;\n"
-    "\tu16\t\t\t\tburst_curr_penalty;\n"
-    "\tu16\t\t\t\tburst_penalty;\n"
-    "#endif\n", 1)
+fair = "kernel/sched/fair.c"
 
-# 2. Sysctl externs.
-replace_exact("include/linux/sched/sysctl.h",
-    "extern unsigned int sysctl_sched_base_slice;",
-    "extern unsigned int sysctl_sched_base_slice;\n"
-    "#ifdef CONFIG_SCHED_BORE\n"
-    "extern unsigned int sysctl_sched_bore;\n"
-    "extern unsigned int sysctl_sched_burst_penalty_offset;\n"
-    "extern unsigned int sysctl_sched_burst_penalty_scale;\n"
-    "#endif", 1)
-
-# 3. BORE helpers + tunables in fair.c, before sched_slice().
-bore_helpers = r'''
-#ifdef CONFIG_SCHED_BORE
-/*
- * BORE (Burst-Oriented Response Enhancer) port for this EEVDF tree.
- *
- * Each fair task accumulates burst_time: continuous runtime since it
- * last slept or yielded. Past a tolerance (2^offset ns, 16ms by
- * default) the burst earns a penalty level that grows logarithmically.
- * The penalty stretches the EEVDF request slice in bore_sched_slice(),
- * moving the virtual deadline later, so bursty CPU-bound tasks yield
- * the CPU to short-burst interactive ones. Setting
- * kernel.sched_bore=0 restores the stock base slice for everyone.
- */
-unsigned int sysctl_sched_bore = 1;
-unsigned int sysctl_sched_burst_penalty_offset = 24;
-unsigned int sysctl_sched_burst_penalty_scale = 1536;
-
-static bool bore_eligible(struct sched_entity *se)
-{
-	struct task_struct *p;
-
-	if (!entity_is_task(se))
-		return false;
-	p = task_of(se);
-	return !(p->flags & PF_KTHREAD) &&
-		(p->policy == SCHED_NORMAL || p->policy == SCHED_BATCH);
-}
-
-static u16 bore_calc_penalty(u64 burst_time)
-{
-	unsigned int greed, scale;
-
-	if (!sysctl_sched_bore || !burst_time)
-		return 0;
-	greed = ilog2(burst_time);
-	if (greed <= sysctl_sched_burst_penalty_offset)
-		return 0;
-	scale = min_t(unsigned int, sysctl_sched_burst_penalty_scale, 8192);
-	greed = (greed - sysctl_sched_burst_penalty_offset) * scale >> 10;
-	return min_t(unsigned int, greed, 20);
-}
-
-static void bore_update_curr(struct sched_entity *se, u64 delta_exec)
-{
-	if (!bore_eligible(se))
-		return;
-	if (!sysctl_sched_bore) {
-		se->burst_time = 0;
-		se->burst_curr_penalty = 0;
-		se->burst_prev_penalty = 0;
-		se->burst_penalty = 0;
-		return;
-	}
-	se->burst_time += delta_exec;
-	se->burst_curr_penalty = bore_calc_penalty(se->burst_time);
-	se->burst_penalty = max(se->burst_prev_penalty,
-				se->burst_curr_penalty);
-}
-
-static void bore_restart_burst(struct task_struct *p)
-{
-	struct sched_entity *se = &p->se;
-
-	if (!bore_eligible(se))
-		return;
-	se->burst_prev_penalty = (se->burst_prev_penalty +
-				  se->burst_curr_penalty) / 2;
-	se->burst_curr_penalty = 0;
-	se->burst_time = 0;
-	se->burst_penalty = se->burst_prev_penalty;
-}
-
-static u64 bore_sched_slice(struct sched_entity *se)
-{
-	unsigned int penalty;
-
-	if (!sysctl_sched_bore || !bore_eligible(se))
-		return sysctl_sched_base_slice;
-	penalty = min_t(unsigned int, se->burst_penalty, 12);
-	return sysctl_sched_base_slice +
-		((u64)sysctl_sched_base_slice * penalty >> 2);
-}
-#else
-static inline void bore_update_curr(struct sched_entity *se, u64 delta_exec) {}
-static inline void bore_restart_burst(struct task_struct *p) {}
-static inline u64 bore_sched_slice(struct sched_entity *se)
-{
-	return sysctl_sched_base_slice;
-}
-#endif
-
-'''
-replace_exact("kernel/sched/fair.c",
-    "/*\n * EEVDF uses a per-entity request slice instead of the CFS latency period.\n */",
-    bore_helpers.lstrip("\n") +
-    "/*\n * EEVDF uses a per-entity request slice instead of the CFS latency period.\n */", 1)
-
-# 4. Slice assignment: update_deadline() and place_entity().
-replace_exact("kernel/sched/fair.c",
-    "\tif (!se->custom_slice)\n\t\tse->slice = sysctl_sched_base_slice;",
-    "\tif (!se->custom_slice)\n\t\tse->slice = bore_sched_slice(se);", 2)
-
-# 5. Burst accounting in update_curr().
-replace_exact("kernel/sched/fair.c",
-    "\tcurr->vruntime += calc_delta_fair(delta_exec, curr);",
-    "\tcurr->vruntime += calc_delta_fair(delta_exec, curr);\n"
-    "\tbore_update_curr(curr, delta_exec);", 1)
-
-# 6. Burst restart on sleep (dequeue) and yield.
-replace_exact("kernel/sched/fair.c",
-    "static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+# 1. Tree ordered by virtual deadline.
+replace_exact(fair,
+    "static inline bool entity_before(const struct sched_entity *a,\n"
+    "\t\t\t\t const struct sched_entity *b)\n"
     "{\n"
-    "\tstruct cfs_rq *cfs_rq;\n"
-    "\tstruct sched_entity *se = &p->se;\n"
-    "\tint task_sleep = flags & DEQUEUE_SLEEP;",
-    "static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)\n"
+    "\treturn (s64)(a->vruntime - b->vruntime) < 0;\n"
+    "}",
+    "static inline bool entity_before(const struct sched_entity *a,\n"
+    "\t\t\t\t const struct sched_entity *b)\n"
     "{\n"
-    "\tstruct cfs_rq *cfs_rq;\n"
-    "\tstruct sched_entity *se = &p->se;\n"
-    "\tint task_sleep = flags & DEQUEUE_SLEEP;\n"
+    "\t/* Linux 7.4 EEVDF: timeline is ordered by virtual deadline. */\n"
+    "\treturn (s64)(a->deadline - b->deadline) < 0;\n"
+    "}", 1)
+
+# 2. update_min_vruntime via augmented root.
+replace_exact(fair,
+    "static void update_min_vruntime(struct cfs_rq *cfs_rq)\n"
+    "{\n"
+    "\tstruct sched_entity *se = __pick_first_entity(cfs_rq);\n"
+    "\tstruct sched_entity *curr = cfs_rq->curr;\n"
+    "\tu64 vruntime = cfs_rq->min_vruntime;\n"
     "\n"
-    "\tif (task_sleep)\n"
-    "\t\tbore_restart_burst(p);", 1)
-
-replace_exact("kernel/sched/fair.c",
-    "\tset_skip_buddy(se);\n}",
-    "\tbore_restart_burst(curr);\n"
-    "\tset_skip_buddy(se);\n}", 1)
-
-# 7. Fork inheritance: child starts with the parent's penalty level.
-replace_exact("kernel/sched/core.c",
-    "\tp->se.sched_delayed\t\t= 0;",
-    "\tp->se.sched_delayed\t\t= 0;\n"
-    "#ifdef CONFIG_SCHED_BORE\n"
-    "\tp->se.burst_time\t\t= 0;\n"
-    "\tp->se.burst_curr_penalty\t= 0;\n"
-    "\tp->se.burst_prev_penalty\t= current->se.burst_penalty;\n"
-    "\tp->se.burst_penalty\t\t= p->se.burst_prev_penalty;\n"
-    "#endif", 1)
-
-# 8. Sysctls (always visible, not gated on CONFIG_SCHED_DEBUG).
-bore_sysctls = """#ifdef CONFIG_SCHED_BORE
-\t{
-\t\t.procname\t= "sched_bore",
-\t\t.data\t\t= &sysctl_sched_bore,
-\t\t.maxlen\t\t= sizeof(unsigned int),
-\t\t.mode\t\t= 0644,
-\t\t.proc_handler\t= proc_dointvec_minmax,
-\t\t.extra1\t\t= &zero,
-\t\t.extra2\t\t= &one,
-\t},
-\t{
-\t\t.procname\t= "sched_burst_penalty_offset",
-\t\t.data\t\t= &sysctl_sched_burst_penalty_offset,
-\t\t.maxlen\t\t= sizeof(unsigned int),
-\t\t.mode\t\t= 0644,
-\t\t.proc_handler\t= proc_dointvec,
-\t},
-\t{
-\t\t.procname\t= "sched_burst_penalty_scale",
-\t\t.data\t\t= &sysctl_sched_burst_penalty_scale,
-\t\t.maxlen\t\t= sizeof(unsigned int),
-\t\t.mode\t\t= 0644,
-\t\t.proc_handler\t= proc_dointvec,
-\t},
-#endif
-"""
-replace_exact("kernel/sysctl.c",
-    "#ifdef CONFIG_SCHED_DEBUG\n\t{\n\t\t.procname       = \"sched_cstate_aware\",",
-    bore_sysctls +
-    "#ifdef CONFIG_SCHED_DEBUG\n\t{\n\t\t.procname       = \"sched_cstate_aware\",", 1)
-
-# 9. Kconfig option.
-replace_exact("init/Kconfig",
-    "menu \"Scheduler features\"\n",
-    "menu \"Scheduler features\"\n"
+    "\tif (curr) {\n"
+    "\t\tif (curr->on_rq)\n"
+    "\t\t\tvruntime = curr->vruntime;\n"
+    "\t\telse\n"
+    "\t\t\tcurr = NULL;\n"
+    "\t}\n"
+    "\tif (se) {\n"
+    "\t\tif (!curr)\n"
+    "\t\t\tvruntime = se->vruntime;\n"
+    "\t\telse\n"
+    "\t\t\tvruntime = min_vruntime(vruntime, se->vruntime);\n"
+    "\t}",
+    "static void update_min_vruntime(struct cfs_rq *cfs_rq)\n"
+    "{\n"
+    "\t/* Linux 7.4: leftmost is earliest deadline, so use the\n"
+    "\t * augmented root min_vruntime instead of the leftmost entity. */\n"
+    "\tstruct rb_node *root = cfs_rq->tasks_timeline.rb_root.rb_node;\n"
+    "\tstruct sched_entity *curr = cfs_rq->curr;\n"
+    "\tu64 vruntime = cfs_rq->min_vruntime;\n"
     "\n"
-    "config SCHED_BORE\n"
-    "\tbool \"Burst-Oriented Response Enhancer (BORE) scheduler\"\n"
-    "\thelp\n"
-    "\t  BORE tracks each fair task's burst time (continuous runtime\n"
-    "\t  since it last slept or yielded) and penalizes long-burst\n"
-    "\t  CPU-bound tasks by stretching their EEVDF request slice,\n"
-    "\t  prioritizing short-burst interactive tasks. Runtime tunable\n"
-    "\t  via kernel.sched_bore (0 restores pure EEVDF behaviour).\n"
+    "\tif (curr) {\n"
+    "\t\tif (curr->on_rq)\n"
+    "\t\t\tvruntime = curr->vruntime;\n"
+    "\t\telse\n"
+    "\t\t\tcurr = NULL;\n"
+    "\t}\n"
+    "\tif (root) {\n"
+    "\t\tu64 root_min = __node_2_se(root)->min_vruntime;\n"
     "\n"
-    "\t  If in doubt, say N.\n", 1)
+    "\t\tif (!curr)\n"
+    "\t\t\tvruntime = root_min;\n"
+    "\t\telse\n"
+    "\t\t\tvruntime = min_vruntime(vruntime, root_min);\n"
+    "\t}", 1)
 
-print("BORE patch: all replacements applied")
+# 3. vruntime_eligible overflow guard.
+replace_exact(fair,
+    "\treturn avg >= (s64)(vruntime - cfs_rq->min_vruntime) * load;\n"
+    "}",
+    "\t{\n"
+    "\t\ts64 key = (s64)(vruntime - cfs_rq->min_vruntime);\n"
+    "\t\ts64 rhs;\n"
+    "\n"
+    "\t\t/* Linux 7.4: on overflow the sign of key decides. */\n"
+    "\t\tif (check_mul_overflow(key, load, &rhs))\n"
+    "\t\t\treturn key <= 0;\n"
+    "\t\treturn avg >= rhs;\n"
+    "\t}\n"
+    "}", 1)
+
+# 4. PICK_BUDDY in __pick_eevdf.
+replace_exact(fair,
+    "\tif (cfs_rq->nr_running == 1)\n"
+    "\t\treturn curr && curr->on_rq ? curr : se;\n",
+    "\tif (cfs_rq->nr_running == 1)\n"
+    "\t\treturn curr && curr->on_rq ? curr : se;\n"
+    "\n"
+    "\t/* Linux 7.4 PICK_BUDDY: next buddy affects latency, not fairness. */\n"
+    "\tif (sched_feat(PICK_BUDDY) && protect &&\n"
+    "\t    cfs_rq->next && entity_eligible(cfs_rq, cfs_rq->next))\n"
+    "\t\treturn cfs_rq->next;\n", 1)
+
+replace_exact("kernel/sched/features.h",
+    "SCHED_FEAT(NEXT_BUDDY, false)\n",
+    "SCHED_FEAT(NEXT_BUDDY, false)\n"
+    "/* Linux 7.4 EEVDF: allow picking the next buddy in pick_eevdf(). */\n"
+    "SCHED_FEAT(PICK_BUDDY, true)\n", 1)
+
+# 5. entity_lag + update_entity_lag (7.4 semantics, scan-based max_slice
+#    like the existing cfs_rq_min_slice scan in this tree).
+replace_exact(fair,
+    "static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se);\n",
+    "static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se);\n", 1)
+
+replace_exact(fair,
+    "static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)\n"
+    "{\n"
+    "\ts64 lag, limit;\n"
+    "\n"
+    "\tlag = avg_vruntime(cfs_rq) - se->vruntime;\n"
+    "\tlimit = calc_delta_fair(max_t(u64, 2 * se->slice, TICK_NSEC), se);\n"
+    "\tse->vlag = clamp(lag, -limit, limit);\n"
+    "}",
+    "/*\n"
+    " * Linux 7.4 EEVDF lag bound: -r_max < lag < max(r_max, q), where\n"
+    " * r_max is the largest outstanding request slice. This tree has no\n"
+    " * augmented max_slice, so scan like cfs_rq_min_slice() does; this\n"
+    " * runs on dequeue/placement paths, not every tick.\n"
+    " */\n"
+    "static u64 cfs_rq_max_slice(struct cfs_rq *cfs_rq)\n"
+    "{\n"
+    "\tstruct rb_node *node;\n"
+    "\tu64 slice = 0;\n"
+    "\n"
+    "\tfor (node = rb_first_cached(&cfs_rq->tasks_timeline); node;\n"
+    "\t     node = rb_next(node)) {\n"
+    "\t\tstruct sched_entity *se = __node_2_se(node);\n"
+    "\n"
+    "\t\tif (!se->sched_delayed)\n"
+    "\t\t\tslice = max(slice, sched_slice(se));\n"
+    "\t}\n"
+    "\tif (cfs_rq->curr && cfs_rq->curr->on_rq)\n"
+    "\t\tslice = max(slice, sched_slice(cfs_rq->curr));\n"
+    "\treturn slice;\n"
+    "}\n"
+    "\n"
+    "static s64 entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se,\n"
+    "\t\t      u64 avruntime)\n"
+    "{\n"
+    "\tu64 max_slice = cfs_rq_max_slice(cfs_rq) + TICK_NSEC;\n"
+    "\ts64 vlag, limit;\n"
+    "\n"
+    "\tvlag = avruntime - se->vruntime;\n"
+    "\tlimit = calc_delta_fair(max_slice, se);\n"
+    "\treturn clamp(vlag, -limit, limit);\n"
+    "}\n"
+    "\n"
+    "/*\n"
+    " * Linux 7.4: delayed dequeue must not increase negative lag, and\n"
+    " * DELAY_ZERO must not let the entity gain positive lag. Returns\n"
+    " * true if vlag was modified by clamping.\n"
+    " */\n"
+    "static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)\n"
+    "{\n"
+    "\tu64 avruntime = avg_vruntime(cfs_rq);\n"
+    "\ts64 vlag = entity_lag(cfs_rq, se, avruntime);\n"
+    "\n"
+    "\tif (se->sched_delayed) {\n"
+    "\t\tvlag = max(vlag, se->vlag);\n"
+    "\t\tif (sched_feat(DELAY_ZERO))\n"
+    "\t\t\tvlag = min(vlag, 0);\n"
+    "\t}\n"
+    "\tse->vlag = vlag;\n"
+    "\treturn avruntime - vlag != se->vruntime;\n"
+    "}", 1)
+
+# 6. place_entity overflow-safe lag inflation (7.4 form).
+replace_exact(fair,
+    "\t\tlag = se->vlag;\n"
+    "\t\tload = cfs_rq->avg_load;\n"
+    "\t\tif (curr && curr->on_rq)\n"
+    "\t\t\tload += scale_load_down(curr->load.weight);\n"
+    "\t\tlag *= load + scale_load_down(se->load.weight);\n"
+    "\t\tif (WARN_ON_ONCE(!load))\n"
+    "\t\t\tload = 1;\n"
+    "\t\tlag = div_s64(lag, load);",
+    "\t\tlag = se->vlag;\n"
+    "\t\tload = cfs_rq->avg_load;\n"
+    "\t\tif (curr && curr->on_rq)\n"
+    "\t\t\tload += scale_load_down(curr->load.weight);\n"
+    "\t\tif (WARN_ON_ONCE(!load))\n"
+    "\t\t\tload = 1;\n"
+    "\t\t/* Linux 7.4 form: vl_i = vl'_i + w_i*vl'_i/W (no overflow). */\n"
+    "\t\tlag += div64_long(lag * scale_load_down(se->load.weight),\n"
+    "\t\t\t\t  load);", 1)
+
+print("EEVDF74 patch: all replacements applied")
 PY
-set_config "$FINAL_DEFCONFIG" CONFIG_SCHED_BORE=y || exit $?
-echo "-- BORE scheduler applied (kernel.sched_bore sysctl, thermal on)."
+echo "-- EEVDF v7.4 delta applied (BORE removed, WALT/SchedTune kept)."
+
+# --- zsmalloc optimizations from Linux 7.3 ---
+# Upstream 7.3 encodes class_idx into obj so zs_free() can locate the
+# size_class without pool->lock, and frees empty zspages outside
+# class->lock. This 4.19 tree already has pin_tag/migrate locks instead
+# of pool->lock in zs_free(), plus trylock_zspage/kick_deferred_free.
+# Ported: class_idx encoding in obj, READ_ONCE handle read, class lookup
+# from obj in zs_free(), __free_zspage split so zs_free() returns pages
+# to the buddy allocator after dropping class->lock.
+# Skipped: zpdesc-based helpers and CONFIG_ZSMALLOC_CHAIN_SIZE (newer mm
+# infrastructure absent here); encoding uses this tree's spare obj bits.
+echo "-- Applying zsmalloc v7.3 optimizations..."
+python3 - <<'PY'
+from pathlib import Path
+
+def replace_exact(path, old, new, count):
+    p = Path(path)
+    s = p.read_text()
+    found = s.count(old)
+    if found != count:
+        raise SystemExit(f"ZSMALLOC73 patch: expected {count} in {path}, found {found}: {old[:80]!r}")
+    p.write_text(s.replace(old, new))
+    print(f"ZSMALLOC73 patch: {path}: ok (x{count})")
+
+zs = "mm/zsmalloc.c"
+
+# 1. Encode class_idx in obj: [PFN | class_idx | obj_idx] << OBJ_TAG_BITS.
+replace_exact(zs,
+    "#define OBJ_INDEX_BITS\t(BITS_PER_LONG - _PFN_BITS - OBJ_TAG_BITS)\n"
+    "#define OBJ_INDEX_MASK\t((_AC(1, UL) << OBJ_INDEX_BITS) - 1)\n",
+    "#define OBJ_INDEX_BITS\t(BITS_PER_LONG - _PFN_BITS - OBJ_TAG_BITS)\n"
+    "/* Linux 7.3: encode class_idx into obj so zs_free() can locate the\n"
+    " * size_class from the handle value alone. class_idx is invariant\n"
+    " * across page migration (only the PFN changes). */\n"
+    "#define ZS_OBJ_CLASS_BITS\t9\n"
+    "#define ZS_OBJ_CLASS_MASK\t((_AC(1, UL) << ZS_OBJ_CLASS_BITS) - 1)\n"
+    "#define ZS_OBJ_IDX_BITS\t\t(OBJ_INDEX_BITS - ZS_OBJ_CLASS_BITS)\n"
+    "#define OBJ_INDEX_MASK\t((_AC(1, UL) << ZS_OBJ_IDX_BITS) - 1)\n", 1)
+
+replace_exact(zs,
+    "\tMAX(32, (ZS_MAX_PAGES_PER_ZSPAGE << PAGE_SHIFT >> OBJ_INDEX_BITS))",
+    "\tMAX(32, (ZS_MAX_PAGES_PER_ZSPAGE << PAGE_SHIFT >> ZS_OBJ_IDX_BITS))", 1)
+
+# 2. location_to_obj gains class_idx; obj_to_class_idx helper.
+replace_exact(zs,
+    "static unsigned long location_to_obj(struct page *page, unsigned int obj_idx)\n"
+    "{\n"
+    "\tunsigned long obj;\n"
+    "\n"
+    "\tobj = page_to_pfn(page) << OBJ_INDEX_BITS;\n"
+    "\tobj |= obj_idx & OBJ_INDEX_MASK;\n"
+    "\tobj <<= OBJ_TAG_BITS;\n"
+    "\n"
+    "\treturn obj;\n"
+    "}",
+    "static unsigned long location_to_obj(struct page *page, unsigned int obj_idx,\n"
+    "\t\t\t\t     unsigned int class_idx)\n"
+    "{\n"
+    "\tunsigned long obj;\n"
+    "\n"
+    "\tobj = page_to_pfn(page) << OBJ_INDEX_BITS;\n"
+    "\tobj |= (unsigned long)(class_idx & ZS_OBJ_CLASS_MASK) << ZS_OBJ_IDX_BITS;\n"
+    "\tobj |= obj_idx & OBJ_INDEX_MASK;\n"
+    "\tobj <<= OBJ_TAG_BITS;\n"
+    "\n"
+    "\treturn obj;\n"
+    "}\n"
+    "\n"
+    "static unsigned int obj_to_class_idx(unsigned long obj)\n"
+    "{\n"
+    "\tobj >>= OBJ_TAG_BITS;\n"
+    "\treturn (obj >> ZS_OBJ_IDX_BITS) & ZS_OBJ_CLASS_MASK;\n"
+    "}", 1)
+
+# 3. READ_ONCE handle read (pairs with WRITE_ONCE in record_obj).
+replace_exact(zs,
+    "static unsigned long handle_to_obj(unsigned long handle)\n"
+    "{\n"
+    "\treturn *(unsigned long *)handle;\n"
+    "}",
+    "static unsigned long handle_to_obj(unsigned long handle)\n"
+    "{\n"
+    "\treturn READ_ONCE(*(unsigned long *)handle);\n"
+    "}", 1)
+
+# 4. Split __free_zspage: lockless core + accounting wrapper.
+replace_exact(zs,
+    "static void __free_zspage(struct zs_pool *pool, struct size_class *class,\n"
+    "\t\t\t\tstruct zspage *zspage)\n"
+    "{\n"
+    "\tstruct page *page, *next;\n"
+    "\tenum fullness_group fg;\n"
+    "\tunsigned int class_idx;\n"
+    "\n"
+    "\tget_zspage_mapping(zspage, &class_idx, &fg);\n"
+    "\n"
+    "\tassert_spin_locked(&class->lock);\n",
+    "/* Linux 7.3: bare core, caller owns zpdesc/page locks and has\n"
+    " * removed the zspage from its class list. zs_free() runs this\n"
+    " * outside class->lock so buddy work does not stall the class. */\n"
+    "static void __free_zspage_lockless(struct zs_pool *pool,\n"
+    "\t\t\t\t   struct zspage *zspage)\n"
+    "{\n"
+    "\tstruct page *page, *next;\n"
+    "\tenum fullness_group fg;\n"
+    "\tunsigned int class_idx;\n"
+    "\n"
+    "\tget_zspage_mapping(zspage, &class_idx, &fg);\n", 1)
+
+replace_exact(zs,
+    "\tcache_free_zspage(pool, zspage);\n"
+    "\n"
+    "\tzs_stat_dec(class, OBJ_ALLOCATED, class->objs_per_zspage);\n"
+    "\tatomic_long_sub(class->pages_per_zspage,\n"
+    "\t\t\t\t\t&pool->pages_allocated);\n"
+    "}",
+    "\tcache_free_zspage(pool, zspage);\n"
+    "}\n"
+    "\n"
+    "static void __free_zspage(struct zs_pool *pool, struct size_class *class,\n"
+    "\t\t\t\tstruct zspage *zspage)\n"
+    "{\n"
+    "\tassert_spin_locked(&class->lock);\n"
+    "\t__free_zspage_lockless(pool, zspage);\n"
+    "\tzs_stat_dec(class, OBJ_ALLOCATED, class->objs_per_zspage);\n"
+    "\tatomic_long_sub(class->pages_per_zspage,\n"
+    "\t\t\t\t\t&pool->pages_allocated);\n"
+    "}", 1)
+
+# 5. obj_malloc records class_idx.
+replace_exact(zs,
+    "\tobj = location_to_obj(m_page, obj);\n",
+    "\tobj = location_to_obj(m_page, obj, class->index);\n", 1)
+
+# 6. zs_free: class from obj, free empty zspage outside class->lock.
+replace_exact(zs,
+    "\tpin_tag(handle);\n"
+    "\tobj = handle_to_obj(handle);\n"
+    "\tobj_to_location(obj, &f_page, &f_objidx);\n"
+    "\tzspage = get_zspage(f_page);\n"
+    "\n"
+    "\tmigrate_read_lock(zspage);\n"
+    "\n"
+    "\tget_zspage_mapping(zspage, &class_idx, &fullness);\n"
+    "\tclass = pool->size_class[class_idx];\n",
+    "\tpin_tag(handle);\n"
+    "\tobj = handle_to_obj(handle);\n"
+    "\tobj_to_location(obj, &f_page, &f_objidx);\n"
+    "\tzspage = get_zspage(f_page);\n"
+    "\n"
+    "\tmigrate_read_lock(zspage);\n"
+    "\n"
+    "\t/* Linux 7.3: class_idx encoded in obj, no mapping lookup. */\n"
+    "\tclass_idx = obj_to_class_idx(obj);\n"
+    "\tclass = pool->size_class[class_idx];\n", 1)
+
+replace_exact(zs,
+    "void zs_free(struct zs_pool *pool, unsigned long handle)\n"
+    "{\n"
+    "\tstruct zspage *zspage;\n",
+    "void zs_free(struct zs_pool *pool, unsigned long handle)\n"
+    "{\n"
+    "\tstruct zspage *zspage, *zspage_to_free = NULL;\n", 1)
+
+replace_exact(zs,
+    "\tisolated = is_zspage_isolated(zspage);\n"
+    "\tmigrate_read_unlock(zspage);\n"
+    "\t/* If zspage is isolated, zs_page_putback will free the zspage */\n"
+    "\tif (likely(!isolated))\n"
+    "\t\tfree_zspage(pool, class, zspage);\n"
+    "out:\n"
+    "\n"
+    "\tspin_unlock(&class->lock);\n",
+    "\tisolated = is_zspage_isolated(zspage);\n"
+    "\tmigrate_read_unlock(zspage);\n"
+    "\t/* If zspage is isolated, zs_page_putback will free the zspage.\n"
+    "\t * Linux 7.3: detach under class->lock, return pages after it. */\n"
+    "\tif (likely(!isolated)) {\n"
+    "\t\tif (trylock_zspage(zspage)) {\n"
+    "\t\t\tremove_zspage(class, zspage, ZS_EMPTY);\n"
+    "\t\t\tzs_stat_dec(class, OBJ_ALLOCATED,\n"
+    "\t\t\t\t    class->objs_per_zspage);\n"
+    "\t\t\tzspage_to_free = zspage;\n"
+    "\t\t} else {\n"
+    "\t\t\tkick_deferred_free(pool);\n"
+    "\t\t}\n"
+    "\t}\n"
+    "out:\n"
+    "\n"
+    "\tspin_unlock(&class->lock);\n"
+    "\tif (zspage_to_free) {\n"
+    "\t\t__free_zspage_lockless(pool, zspage_to_free);\n"
+    "\t\tatomic_long_sub(class->pages_per_zspage,\n"
+    "\t\t\t\t&pool->pages_allocated);\n"
+    "\t}\n", 1)
+
+# 7. Migration preserves class_idx.
+replace_exact(zs,
+    "\t\t\tnew_obj = (unsigned long)location_to_obj(newpage,\n"
+    "\t\t\t\t\t\t\t\tobj_idx);",
+    "\t\t\tnew_obj = location_to_obj(newpage, obj_idx,\n"
+    "\t\t\t\t\t\t  obj_to_class_idx(old_obj));", 1)
+
+print("ZSMALLOC73 patch: all replacements applied")
+PY
+echo "-- zsmalloc v7.3 optimizations applied."
+
+# --- LZ4 upstream sync to v1.11.1 ---
+# Downloads the pinned upstream release, adapts lib/lz4.c + lib/lz4hc.c
+# to the kernel (freestanding, no malloc), renames upstream symbols to
+# LZ4U_* and appends wrappers preserving this tree's kernel LZ4 API
+# (wrkmem variants used by crypto/zram). Block format unchanged.
+echo "-- Syncing LZ4 to upstream v1.11.1..."
+LZ4_TARBALL="/tmp/lz4-v1.11.1.tar.gz"
+curl -fLsS --retry 3 "https://github.com/lz4/lz4/archive/refs/tags/v1.11.1.tar.gz" -o "$LZ4_TARBALL"
+echo "683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7  $LZ4_TARBALL" | sha256sum -c -
+rm -rf /tmp/lz4-1.11.1
+tar -xzf "$LZ4_TARBALL" -C /tmp
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+src = Path("/tmp/lz4-1.11.1/lib")
+assert 'LZ4_VERSION_MINOR   11' in (src / "lz4.h").read_text()
+
+prefix = """/* Adapted from LZ4 upstream v1.11.1 for this kernel tree. */
+#include <linux/kernel.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#define LZ4_STATIC_LINKING_ONLY
+#define LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION
+#define LZ4_FREESTANDING 1
+#define LZ4_memcpy memcpy
+#define LZ4_memset memset
+#define LZ4_memmove memmove
+"""
+
+def adapt(name):
+    s = (src / name).read_text()
+    # Kernel headers replace libc includes.
+    s = s.replace('#include <stdlib.h>', '')
+    s = s.replace('#include <string.h>', '')
+    s = s.replace('#include <limits.h>', '#include <linux/limits.h>')
+    s = s.replace('#include <assert.h>', '')
+    s = s.replace('#include <stdio.h>', '')
+    # Rename upstream symbols; kernel API wrappers appended below.
+    s = re.sub(r'\bLZ4(HC)?_', r'LZ4U\1_', s)
+    for macro in ("LZ4U_memcpy", "LZ4U_memset", "LZ4U_memmove"):
+        s = s.replace(macro, macro.replace("LZ4U", "LZ4", 1))
+    # Restore macro names the prefix defines (not symbols).
+    for macro in ("LZ4U_STATIC_LINKING_ONLY", "LZ4U_FREESTANDING",
+                  "LZ4U_FORCE_INLINE", "LZ4U_FORCE_NOINLINE",
+                  "LZ4U_ALIGN_TEST", "LZ4U_DEBUG", "LZ4U_DISTANCE_MAX",
+                  "LZ4U_MEMORY_USAGE", "LZ4U_HASHLOG", "LZ4U_HASHTABLESIZE",
+                  "LZ4U_STREAMSIZE", "LZ4U_STREAMHCSIZE", "LZ4U_MEM_COMPRESS",
+                  "LZ4UHC_MEM_COMPRESS", "LZ4U_MAX_INPUT_SIZE",
+                  "LZ4U_ACCELERATION_DEFAULT", "LZ4U_VERSION"):
+        s = s.replace(macro, macro.replace("LZ4U", "LZ4", 1))
+    return s
+
+# Upstream headers, renamed the same way, kept beside the sources.
+for name in ("lz4.h", "lz4hc.h"):
+    s = adapt(name)
+    s = s.replace('#include <stddef.h>', '#include <linux/types.h>')
+    s = s.replace('#include <stdint.h>', '#include <linux/types.h>')
+    Path("lib/lz4", name).write_text(prefix + s)
+
+core = adapt("lz4.c")
+core = core.replace('#include "lz4.h"', '#include "lz4.h"\n#include <linux/lz4.h>')
+wrappers = r'''
+
+/* Kernel API wrappers (this tree's include/linux/lz4.h) over LZ4 v1.11.1. */
+int LZ4_compress_fast(const char *source, char *dest, int inputSize,
+		      int maxOutputSize, int acceleration, void *wrkmem)
+{
+	return LZ4U_compress_fast_extState(wrkmem, source, dest, inputSize,
+					   maxOutputSize, acceleration);
+}
+EXPORT_SYMBOL(LZ4_compress_fast);
+
+int LZ4_compress_default(const char *source, char *dest, int inputSize,
+			 int maxOutputSize, void *wrkmem)
+{
+	return LZ4_compress_fast(source, dest, inputSize, maxOutputSize,
+				 1, wrkmem);
+}
+EXPORT_SYMBOL(LZ4_compress_default);
+
+int LZ4_compress_destSize(const char *source, char *dest, int *sourceSizePtr,
+			  int targetDestSize, void *wrkmem)
+{
+	/* Upstream destSize has no extState variant; use a stream state. */
+	return LZ4U_compress_destSize_extState(wrkmem, source, dest,
+					       sourceSizePtr, targetDestSize, 1);
+}
+EXPORT_SYMBOL(LZ4_compress_destSize);
+
+int LZ4_decompress_safe(const char *source, char *dest, int compressedSize,
+			int maxDecompressedSize)
+{
+	return LZ4U_decompress_safe(source, dest, compressedSize,
+				    maxDecompressedSize);
+}
+EXPORT_SYMBOL(LZ4_decompress_safe);
+
+int LZ4_decompress_fast(const char *source, char *dest, int originalSize)
+{
+	return LZ4U_decompress_fast(source, dest, originalSize);
+}
+EXPORT_SYMBOL(LZ4_decompress_fast);
+
+int LZ4_decompress_safe_partial(const char *source, char *dest,
+				int compressedSize, int targetOutputSize,
+				int maxDecompressedSize)
+{
+	return LZ4U_decompress_safe_partial(source, dest, compressedSize,
+					    targetOutputSize,
+					    maxDecompressedSize);
+}
+EXPORT_SYMBOL(LZ4_decompress_safe_partial);
+'''
+Path("lib/lz4/lz4.c").write_text(prefix + core)
+Path("lib/lz4/lz4_compress.c").write_text(
+    prefix + '#include "lz4.c"\n' + wrappers)
+
+hc = adapt("lz4hc.c")
+hc = hc.replace('#include "lz4hc.h"', '#include "lz4hc.h"\n#include <linux/lz4.h>')
+hc_wrappers = r'''
+
+/* Kernel API wrappers over LZ4HC v1.11.1. */
+int LZ4_compress_HC(const char *src, char *dst, int srcSize, int dstCapacity,
+		    int compressionLevel, void *wrkmem)
+{
+	return LZ4U_compress_HC_extStateHC(wrkmem, src, dst, srcSize,
+					     dstCapacity, compressionLevel);
+}
+EXPORT_SYMBOL(LZ4_compress_HC);
+
+void LZ4_resetStreamHC(LZ4_streamHC_t *streamHCPtr, int compressionLevel)
+{
+	LZ4U_resetStreamHC((LZ4U_streamHC_t *)streamHCPtr,
+			     compressionLevel);
+}
+EXPORT_SYMBOL(LZ4_resetStreamHC);
+'''
+Path("lib/lz4/lz4hc_compress.c").write_text(prefix + hc + hc_wrappers)
+
+# Decompress object is now part of the upstream core object.
+Path("lib/lz4/lz4_decompress.c").write_text(
+    "/* LZ4 v1.11.1: decompression is in lz4_compress.c (upstream core). */\n"
+    "#include <linux/module.h>\n")
+print("LZ4 v1.11.1 core adapted into lib/lz4")
+PY
+# HC state grew by 8 bytes in v1.11.1 (262192 -> 262200).
+python3 - <<'PY'
+from pathlib import Path
+p = Path("include/linux/lz4.h")
+s = p.read_text()
+for old, new in (("#define LZ4_STREAMHCSIZE        262192",
+                  "#define LZ4_STREAMHCSIZE        262200"),
+                 ("#define LZ4_STREAMHCSIZE_SIZET (262192 / sizeof(size_t))",
+                  "#define LZ4_STREAMHCSIZE_SIZET (262200 / sizeof(size_t))")):
+    if s.count(old) != 1:
+        raise SystemExit(f"LZ4 header: expected 1 of {old!r}, found {s.count(old)}")
+    s = s.replace(old, new)
+p.write_text(s)
+print("LZ4 header: HC stream size updated for v1.11.1")
+PY
+echo "-- LZ4 v1.11.1 synced (kernel API preserved, format compatible)."
