@@ -907,6 +907,8 @@ def adapt(name):
     s = s.replace('#include <stdlib.h>', '')
     s = s.replace('#include <string.h>', '')
     s = s.replace('#include <limits.h>', '#include <linux/limits.h>')
+    s = s.replace('#include <stdint.h>', '#include <linux/types.h>')
+    s = s.replace('# include <stdint.h>', '# include <linux/types.h>')
     s = s.replace('#include <assert.h>', '')
     s = s.replace('#include <stdio.h>', '')
     # Rename upstream symbols; kernel API wrappers appended below.
